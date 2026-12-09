@@ -558,3 +558,48 @@ EXPERTS MAP
 640 of 10240 experts sampled · 6×138 grid · [⬢] = hot (<1s, top decile)
 (brackets = inverted ember tile; dots = dim tier-hue glyphs on dark bg)
 ```
+
+### v14 — experts map warm tint (owner-picked option A, 2026-12-09)
+
+Owner: "the expert map looks way too bright with this orange backgrounds...
+the hexagons should not look that overwhelming... active can have fill color
+(orange) but more subtle, not that hard and not such orange blocks around the
+hexagon. Also we can have colors for the legend which are brighter, just not
+blocks." The v13 dark field is right, but hot tiles still render as solid
+ember-background slabs — the "orange blocks" complaint.
+
+1. **Warm-tint hot tiles:** hot tiles (v12 gate UNCHANGED: `recent < 1s` AND
+   routed ≥ top decile of the current sample) render a *dimmed warm tint*
+   background instead of the solid ember slab. The tint is derived, not a new
+   theme field: `tint = bg + (ember − bg) × 0.30` per channel, rounded — so
+   all three palettes get the treatment automatically:
+   - strata: bg `#1a1b26`, ember `#f38c5a` → tint `#5B3D36`
+   - btop: bg `#121318`, ember `#ef8a62` → tint `#54372E`
+   - amber: bg `#18140c`, ember `#e8834a` → tint `#56351F`
+   The hexagon glyph on hot tiles is FULL bright ember (filled ⬢ unchanged).
+   The old `ember_fg` theme field (dark fg on the inverted slab) becomes
+   unused → removed from `Theme` and all three palettes.
+2. **Calm field unchanged (v13):** panel-dark background, dim tier-hue filled
+   ⬢ glyphs, 3-step routed shades [0.30/0.45/0.60] by tercile.
+3. **Brighter legend dots:** legend dot markers (`•`) use the FULL tier hue
+   (multiplier 1.0) instead of the 0.45-dim shade; tier names stay text;
+   inline strip at inner ≥ 60 / caption fold below unchanged; still no block
+   glyphs anywhere in the legend row.
+4. **Hot gate unchanged:** `recent < 1s` AND routed ≥ p90 of the current
+   sample. Tightening the gate (e.g. top 5%) is a possible follow-up, NOT in
+   scope for v14.
+5. **Tests:** update hot-tile assertions (bg == per-palette tint, fg == full
+   ember); legend-dot assertions (fg == full tier hue); keep v13 selectivity,
+   caption grid-dims and empty-map assertions; add a unit test for the blend
+   helper (`tint = bg + 0.30 × (ember − bg)`, rounded, per channel).
+   Smoke-run all three palettes (strata/btop/amber) via the `script -qec`
+   wrapper.
+6. Wireframe:
+```
+EXPERTS MAP
+• vram · • peer · • ram · • ssd               (dots = FULL tier hue, brighter)
+· · · [⬢] · · · · · [⬢] · · · · [⬢] · · · · · · [⬢] · · · · ·
+· · [⬢] · · · · · · · [⬢] · · · · · · · [⬢] · · · · · · · ·
+640 of 10240 experts sampled · 6×138 grid · [⬢] = hot (<1s, top decile)
+([⬢] = warm-tint bg + full-ember glyph; · = dim tier-hue glyphs on dark bg)
+```
