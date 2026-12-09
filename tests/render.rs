@@ -58,6 +58,11 @@ fn populated_app() -> App {
     inst.gpus = vec![
         GpuInfo {
             index: 0,
+            // r11: head/sub slots — model name + architecture; fan is
+            // the dynamic slot the engine may not report.
+            name: Some("Test GPU 0".into()),
+            arch: Some("TestArch".into()),
+            fan: Some(42.0),
             util: Some(87.0),
             temp: Some(64.0),
             power: Some(320.0),
@@ -73,6 +78,10 @@ fn populated_app() -> App {
         // Second GPU with sparse data: exercises the "—" fallbacks.
         GpuInfo {
             index: 1,
+            // r11: every slot degrades to placeholders.
+            name: None,
+            arch: None,
+            fan: None,
             util: None,
             temp: None,
             power: None,
@@ -89,6 +98,15 @@ fn populated_app() -> App {
     inst.cpu_util = Some(35.0);
     inst.ram_used = Some(24_000.0);
     inst.ram_total = Some(64_000.0);
+    // r11: host statics + experts head-sub inputs for the fixture.
+    inst.cpu_name = Some("Test CPU".into());
+    inst.cores = Some(8);
+    inst.threads = Some(16);
+    inst.driver = Some("555.00".into());
+    inst.cuda = Some("12.9".into());
+    inst.expert_resident = Some(600);
+    inst.expert_total = Some(640);
+    inst.metrics_at = Some(std::time::Instant::now());
     inst.requests = vec![
         RequestInfo {
             id: "req-aaa".into(),
@@ -191,7 +209,7 @@ fn draw_renders_hero_tabbar_and_active_content() {
         match view {
             View::Requests => assert!(text.contains("RECENT REQUESTS"), "requests content missing"),
             View::Slots => assert!(text.contains("Slot summary"), "slots content missing"),
-            View::Hardware => assert!(text.contains("GPU0"), "hardware content missing"),
+            View::Hardware => assert!(text.contains("Test GPU 0"), "hardware content missing"),
             View::Logs => assert!(text.contains("warnings-only"), "logs content missing"),
         }
     }
@@ -729,7 +747,18 @@ fn experts_map_grid_and_stride_caption() {
     let mut app = populated_app();
     app.view = View::Hardware; // the mosaic lives in the Hardware tab
     let text = buf_text(&render(&mut app, 120, 32));
-    assert!(text.contains("EXPERTS MAP"), "map panel title missing");
+    assert!(text.contains("Experts in VRAM"), "map panel title missing");
+    // r11 head-sub: resident/total + pct + looked-up recency.
+    assert!(
+        text.contains("600 / 640 resident") && text.contains("93.8%"),
+        "head-sub missing: {:?}",
+        text.lines().find(|l| l.contains("resident"))
+    );
+    assert!(
+        text.contains("looked up"),
+        "head-sub recency missing: {:?}",
+        text.lines().find(|l| l.contains("resident"))
+    );
     // v12 self-explaining caption: "N of TOTAL experts sampled" +
     // grid dims + hot/shades legend.
     assert!(
@@ -763,15 +792,16 @@ fn experts_map_grid_and_stride_caption() {
 /// inline legend strip (wide) folded into the row budget.
 #[test]
 fn experts_map_rows_adapt_to_height() {
-    // map_grid_rows(area_height, inner_width): legend strip when inner>=60.
+    // map_grid_rows(area_height, inner_width): r11 head-sub + legend
+    // strip (wide) budget two zone rows.
     use basalt_tui::ui::experts_map::map_grid_rows;
-    // Wide (inner 118 >= 60): legend row budgets one of the zone rows.
-    assert_eq!(map_grid_rows(12, 118), 8, "tall wide panel -> 8 rows");
-    assert_eq!(map_grid_rows(8, 118), 4, "medium wide panel -> 4 rows");
+    // Wide (inner 118 >= 60): head-sub + legend row budget zone rows.
+    assert_eq!(map_grid_rows(12, 118), 7, "tall wide panel -> 7 rows");
+    assert_eq!(map_grid_rows(8, 118), 3, "medium wide panel -> 3 rows");
     assert_eq!(map_grid_rows(6, 118), 3, "short wide panel -> min 3 rows");
     // Narrow (inner 40 < 60): no legend row, more grid rows fit.
     assert_eq!(map_grid_rows(12, 40), 8, "tall narrow panel -> 8 rows");
-    assert_eq!(map_grid_rows(7, 40), 4, "medium narrow panel -> 4 rows");
+    assert_eq!(map_grid_rows(7, 40), 3, "medium narrow panel -> 3 rows");
     assert_eq!(map_grid_rows(5, 40), 3, "short narrow panel -> min 3 rows");
     // The cap holds on very tall panels.
     assert_eq!(map_grid_rows(40, 118), 8, "very tall panel caps at 8");
@@ -789,7 +819,7 @@ fn experts_map_empty_caption_only() {
     let mut app = empty_app(); // no experts_map at all
     app.view = View::Hardware; // the mosaic lives in the Hardware tab
     let text = buf_text(&render(&mut app, 120, 32));
-    assert!(text.contains("EXPERTS MAP"), "map panel missing");
+    assert!(text.contains("Experts in VRAM"), "map panel missing");
     assert!(
         text.contains("no sampled experts yet..."),
         "empty placeholder missing"
@@ -854,40 +884,52 @@ fn hero_tiles_render_history_graphs() {
     );
 }
 
-/// v7: hardware panel renders merged rows — cube-meter gauges with
-/// tight-unit values at the fixed column; history lives inline (no
-/// separate history section, no `max` labels).
+/// r11: hardware panel — mockup composition: model-name head + sub-line,
+/// labelled meter bars, stats grid (tight units); cube meters throughout.
 #[test]
-fn hardware_panel_renders_merged_rows_v7() {
-    let mut app = populated_app();
-    app.view = View::Hardware; // the gauges live in the Hardware tab
-    for i in 0..30 {
-        app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
-        app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
-        app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
-    }
-    let text = buf_text(&render(&mut app, 120, 32));
-    assert!(text.contains("CPU"), "cpu gauge/row missing");
-    assert!(text.contains("RAM"), "ram gauge/row missing");
-    // v7: the separate history section is gone (the max-label rule is
-    // scoped to the hardware panel — covered by the in-module test;
-    // hero tiles keep their own scale labels).
-    assert!(!text.contains("GPU util"), "history section leaked: v7");
+fn hardware_panel_renders_mockup_composition_r11() {
+    let buf = render_hardware(120, 12, &populated_app());
+    let text = buf_text(&buf);
+    // Head carries the GPU model name (owner r11 ask) + sub-line.
+    assert!(
+        text.contains("Test GPU 0"),
+        "GPU model-name head missing: {text:?}"
+    );
+    assert!(
+        text.contains("TestArch · driver 555.00 · CUDA 12.9"),
+        "GPU sub-line missing: {text:?}"
+    );
+    // Labelled meter bars.
+    assert!(
+        text.contains("GPU utilization") && text.contains("87%"),
+        "util meter missing: {text:?}"
+    );
+    assert!(
+        text.contains("VRAM — 58.6 / 78.1KiB") && text.contains("75%"),
+        "VRAM meter missing: {text:?}"
+    );
     // Gauges use the filled-vs-unfilled cube pattern.
     assert!(
         text.contains('\u{25b0}') && text.contains('\u{25b1}'),
         "cube meters missing"
     );
-    // Tight units on the merged-row values.
+    // Stats grid: Temp / Power (used/limit) / Core clock / Fan.
     assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
     assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
+    assert!(
+        text.contains("Core clock 1800 MHz"),
+        "core clock stat missing: {text:?}"
+    );
+    assert!(text.contains("Fan 42%"), "fan stat missing: {text:?}");
+    // Tight units: no spaced value-unit leaks.
+    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
 }
 
-/// v7: fixed value columns — hardware values never overflow the panel
-/// at 90/120/140 cols (worst-case value strings fit; every row stays
-/// within the panel width; tight units).
+/// r11: width-smoke — the mockup composition (heads, labelled meters,
+/// stats grid) never overflows the panel at 90/120/140 cols; every row
+/// stays within the dashboard width (tight units throughout).
 #[test]
-fn hardware_fixed_value_columns_no_overflow_dashboard() {
+fn hardware_width_smoke_no_overflow_dashboard() {
     let mut app = populated_app();
     app.view = View::Hardware; // the gauges live in the Hardware tab
     for i in 0..30 {
@@ -911,7 +953,7 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
         }
         let text = buf_text(&buf);
         assert!(
-            text.contains("GPU0"),
+            text.contains("Test GPU 0"),
             "hardware panel missing at {width} cols"
         );
         // Cube meters + values render at every width.
@@ -934,7 +976,7 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
     }
 }
 
-/// v7: render only the HARDWARE panel (full-area) into a TestBackend.
+/// r11: render only the HARDWARE panel (full-area) into a TestBackend.
 fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
     let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
     term.draw(|f| {
@@ -945,83 +987,92 @@ fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
     term.backend().buffer().clone()
 }
 
-/// v7: column of the first value char in a hardware row, measured from
-/// the panel's inner content (leading `\u{2502}` border excluded): the
-/// first non-space char after the cube meter / sparkline region.
-fn value_column_start(line: &str) -> usize {
-    let is_gauge = |c: char| {
-        matches!(
-            c,
-            '\u{25b0}'
-                | '\u{25b1}'
-                | '\u{2581}'
-                | '\u{2582}'
-                | '\u{2583}'
-                | '\u{2584}'
-                | '\u{2585}'
-                | '\u{2586}'
-                | '\u{2587}'
-                | '\u{2588}'
-        )
-    };
-    let cols: Vec<char> = line.chars().collect();
-    // The panel border may sit at a chrome inset — inner content starts
-    // right after it.
-    let off = cols
-        .iter()
-        .position(|c| *c == '\u{2502}')
-        .map_or(0, |p| p + 1);
-    match cols.iter().rposition(|c| is_gauge(*c)) {
-        None => 0,
-        Some(i) => cols[i + 1..]
+/// r11: mockup meter grammar — a labelled row (dim label + right value)
+/// followed by the full-width cube-meter bar row.
+#[test]
+fn hardware_mockup_meters_and_stats_grid() {
+    let buf = render_hardware(120, 12, &populated_app());
+    let lines = buf_rows(&buf, 120);
+    // Each labelled meter row is followed by its cube-meter bar row.
+    for label in ["GPU utilization", "VRAM — 58.6 / 78.1KiB"] {
+        let row = lines
             .iter()
-            .position(|c| !c.is_whitespace())
-            .map_or(off, |p| i + 1 + p - off),
+            .find(|l| l.contains(label))
+            .unwrap_or_else(|| panic!("{label} row missing"));
+        let idx = lines.iter().position(|l| l == row).expect("row index");
+        assert!(
+            !row.contains('\u{25b0}') && !row.contains('\u{25b1}'),
+            "{label} label row must not carry meter glyphs: {row:?}"
+        );
+        let bar = &lines[idx + 1];
+        assert!(
+            bar.contains('\u{25b0}') && bar.contains('\u{25b1}'),
+            "{label} meter bar missing: {bar:?}"
+        );
+    }
+    // Values ride the label row (right-aligned), not the bar row.
+    let util_row = lines
+        .iter()
+        .find(|l| l.contains("GPU utilization"))
+        .expect("util row");
+    assert!(util_row.contains("87%"), "util value missing: {util_row:?}");
+    // Stats grid: one row, four column-aligned cells, tight units.
+    let stats = lines
+        .iter()
+        .find(|l| l.contains("Temp"))
+        .expect("stats row");
+    assert!(
+        stats.contains("320 / 400W")
+            && stats.contains("Core clock 1800 MHz")
+            && stats.contains("Fan 42%"),
+        "stats grid incomplete: {stats:?}"
+    );
+    // Tight units: no spaced value-unit leaks.
+    let text = buf_text(&buf);
+    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
+    assert!(
+        text.contains("58.6 / 78.1KiB"),
+        "tight mem pair missing: {text:?}"
+    );
+}
+
+/// r11: narrow mode (90 cols) keeps the full composition — head, sub,
+/// labelled meters and stats grid — with no row overflowing the panel.
+#[test]
+fn hardware_narrow_keeps_composition() {
+    let buf = render_hardware(90, 12, &populated_app());
+    let lines = buf_rows(&buf, 90);
+    let text = buf_text(&buf);
+    assert!(text.contains("Test GPU 0"), "narrow: head lost: {text:?}");
+    assert!(
+        text.contains("GPU utilization") && text.contains("VRAM"),
+        "narrow: meters lost: {text:?}"
+    );
+    assert!(
+        text.contains("Temp") && text.contains('\u{25b0}'),
+        "narrow: stats/meter lost: {text:?}"
+    );
+    for line in &lines {
+        assert!(
+            line.chars().count() <= 90,
+            "narrow row overflow at 90 cols: {line:?}"
+        );
     }
 }
 
-/// v7: true when the line carries an inline sparkline — >= 3
-/// consecutive ramp chars (fine-grained lower blocks).
-fn has_ramp(line: &str) -> bool {
-    let ramp = |c: char| {
-        matches!(
-            c,
-            '\u{2581}'
-                | '\u{2582}'
-                | '\u{2583}'
-                | '\u{2584}'
-                | '\u{2585}'
-                | '\u{2586}'
-                | '\u{2587}'
-                | '\u{2588}'
-        )
-    };
-    let mut run = 0;
-    for c in line.chars() {
-        if ramp(c) {
-            run += 1;
-            if run >= 3 {
-                return true;
-            }
-        } else {
-            run = 0;
-        }
-    }
-    false
-}
-
-/// Hardware tab: the GPU panel keeps priority above the CPU/Memory side
-/// panels and the experts mosaic — all render inside the content band.
+/// Hardware tab (r11): the GPU panel keeps priority above the CPU/Memory
+/// side panels and the experts mosaic — all render inside the content
+/// band.
 #[test]
 fn hardware_tab_gauges_and_mosaic_share_band() {
     let mut app = twelve_requests_app();
     app.view = View::Hardware;
     let buf = render(&mut app, 120, 34);
     let text = buf_text(&buf);
-    assert!(text.contains("GPU0"), "GPU gauge row missing");
+    assert!(text.contains("Test GPU 0"), "GPU head missing");
     assert!(text.contains("CPU"), "CPU panel missing");
     assert!(text.contains("Memory"), "Memory panel missing");
-    assert!(text.contains("EXPERTS MAP"), "experts mosaic missing");
+    assert!(text.contains("Experts in VRAM"), "experts mosaic missing");
     // r10 mockup composition: full-width GPU panel on top, CPU + Memory
     // side by side below it, experts mosaic at the bottom — all inside
     // the content band (root inset 1).
@@ -1070,73 +1121,12 @@ fn hardware_tab_gauges_and_mosaic_share_band() {
         rows[cpu - 1]
     );
     // Mosaic sits below the side panels; the requests table stays in its tab.
-    let map = find_row(&rows, "EXPERTS MAP").expect("mosaic title row");
+    let map = find_row(&rows, "Experts in VRAM").expect("mosaic title row");
     assert!(map > cpu, "mosaic must sit below the side panels");
     assert_eq!(
         request_row_count(&buf, 120),
         0,
         "requests table belongs to its own tab"
-    );
-}
-
-/// v7: merged hardware rows — label(6) + cube meter(14) + inline
-/// sparkline(10) + values at a FIXED column (col 34) in wide mode
-/// (inner >= 100 cols).
-#[test]
-fn hardware_merged_rows_fixed_value_column() {
-    let buf = render_hardware(120, 8, &populated_app());
-    let lines = buf_rows(&buf, 120);
-    for label in ["GPU0", "VRAM"] {
-        let row = lines
-            .iter()
-            .find(|l| l.contains(label))
-            .unwrap_or_else(|| panic!("{label} row missing"));
-        assert!(
-            row.contains('\u{25b0}') && row.contains('\u{25b1}'),
-            "{label} cube meter missing: {row:?}"
-        );
-        assert!(has_ramp(row), "{label} inline sparkline missing: {row:?}");
-        assert_eq!(
-            value_column_start(row),
-            34,
-            "{label} value column must start at col 34: {row:?}"
-        );
-    }
-    // Tight units on the merged rows: no space value-unit.
-    let text = buf_text(&buf);
-    assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
-    assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
-    assert!(
-        text.contains("58.6 / 78.1KiB"),
-        "tight mem pair missing: {text:?}"
-    );
-    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
-    assert!(!text.contains(" W\n"), "spaced power leaked: {text:?}");
-}
-
-/// v7: narrow mode (< 100 inner cols) drops the inline sparkline and
-/// moves the fixed value column to col 24.
-#[test]
-fn hardware_narrow_drops_spark() {
-    let buf = render_hardware(90, 8, &populated_app());
-    let lines = buf_rows(&buf, 90);
-    let row = lines
-        .iter()
-        .find(|l| l.contains("GPU0"))
-        .expect("GPU0 row missing");
-    assert!(
-        !has_ramp(row),
-        "sparkline must drop below 100 inner cols: {row:?}"
-    );
-    assert_eq!(
-        value_column_start(row),
-        24,
-        "narrow value column must start at col 24: {row:?}"
-    );
-    // The cube meter still renders in narrow mode.
-    assert!(
-        row.contains('\u{25b0}') || row.contains('\u{25b1}'),
-        "cube meter missing in narrow mode: {row:?}"
     );
 }
 
@@ -2129,25 +2119,25 @@ fn distinct_dim_shades(buf: &Buffer) -> usize {
 #[test]
 fn experts_map_v11_adaptive_coverage() {
     let app = experts_fixture(10240, 10240);
-    // Tall panel (120x12, inner 118 >= 60): 8 grid rows -> 8*118 = 944.
+    // Tall panel (120x12, inner 118 >= 60): 7 grid rows -> 7*118 = 826.
     let tall = render_experts_panel(120, 12, &app);
     let tall_text = buf_text(&tall);
     assert!(
-        tall_text.contains("944 of 10240 experts sampled"),
+        tall_text.contains("826 of 10240 experts sampled"),
         "tall stride caption wrong: {:?}",
         tall_text.lines().find(|l| l.contains("experts sampled"))
     );
-    // Short panel (120x8): 4 grid rows -> 4*118 = 472.
+    // Short panel (120x8): 3 grid rows -> 3*118 = 354.
     let short = render_experts_panel(120, 8, &app);
     let short_text = buf_text(&short);
     assert!(
-        short_text.contains("472 of 10240 experts sampled"),
+        short_text.contains("354 of 10240 experts sampled"),
         "short stride caption wrong: {:?}",
         short_text.lines().find(|l| l.contains("experts sampled"))
     );
     // Stride fill: shown scales with rows x inner (tall shows more).
     assert!(
-        tall_text.contains("944") && short_text.contains("472"),
+        tall_text.contains("826") && short_text.contains("354"),
         "stride fill did not scale with rows"
     );
 }
@@ -2182,8 +2172,10 @@ fn experts_map_v11_heat_emergency_legend() {
             .any(|l| l.contains("\u{2022} recent lookup") && !l.contains("experts sampled")),
         "wide inline legend strip missing"
     );
-    // Narrow (inner 40 < 60): no standalone strip; caption carries the map.
-    let narrow_buf = render_experts_panel(42, 12, &app);
+    // Narrow (inner 40 < 60): no standalone strip; caption carries the
+    // map. Height 14 keeps the wrapped head-sub (2 rows at 40 cols),
+    // the 8 grid rows and the wrapped caption inside the panel.
+    let narrow_buf = render_experts_panel(42, 14, &app);
     let narrow_rows = buf_rows(&narrow_buf, 42);
     assert!(
         narrow_rows.iter().any(|l| l.contains("experts sampled")),
@@ -2351,8 +2343,8 @@ fn inner_of(width: u16) -> usize {
 #[test]
 fn experts_map_caption_grid_dims() {
     let app = experts_fixture(10240, 10240);
-    // Height 7 -> inner 5 = legend strip + 3 grid rows + caption.
-    let panel = render_experts_panel(120, 7, &app);
+    // Height 8 -> inner 6 = head-sub + legend strip + 3 grid rows + caption.
+    let panel = render_experts_panel(120, 8, &app);
     let cap = caption_of(&panel, 120);
     assert!(!cap.is_empty(), "caption line missing");
     assert!(
@@ -2427,8 +2419,10 @@ fn experts_map_dark_field() {
 /// v13: the inline legend strip line — the first inner content row
 /// (row 1, directly below the panel's top border/title). Wide panels
 /// carry the dot-marker legend there; narrow panels start the grid.
+/// r11: the inline legend strip sits at buffer row 2 (row 0 = top
+/// border, row 1 = the r11 head-sub line).
 fn legend_line(buf: &Buffer, width: u16) -> String {
-    buf_rows(buf, width).get(1).cloned().unwrap_or_default()
+    buf_rows(buf, width).get(2).cloned().unwrap_or_default()
 }
 
 /// r10 task 2: dot-marker legend — `• <name>` per cell state (dot in the
@@ -2439,7 +2433,8 @@ fn experts_map_dot_legend() {
     let app = experts_fixture(10240, 10240);
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
     // Wide (120 cols, inner 118 >= 60): inline dot-marker strip.
-    let wide = render_experts_panel(120, 7, &app);
+    // Height 8 -> inner 6 = head-sub + legend strip + 3 grid rows + caption.
+    let wide = render_experts_panel(120, 8, &app);
     let legend = legend_line(&wide, 120);
     for name in ["recent lookup", "in VRAM", "offloaded / RAM"] {
         assert!(
@@ -2458,7 +2453,7 @@ fn experts_map_dot_legend() {
             basalt_tui::ui::experts_map::GREY_SHADES[1],
         ),
     ];
-    let row = &wide.content()[120_usize..2 * 120_usize];
+    let row = &wide.content()[2 * 120_usize..3 * 120_usize];
     let dots: Vec<_> = row
         .iter()
         .filter(|c| c.symbol() == "\u{2022}")

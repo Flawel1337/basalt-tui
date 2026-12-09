@@ -168,6 +168,12 @@ pub struct ExpertsMap {
 #[derive(Debug, Clone)]
 pub struct GpuInfo {
     pub index: i64,
+    /// r11: model name + architecture from `/metrics` `hardware_static`
+    /// (head + sub-line of the GPU panel); `fan` from the dynamic
+    /// hardware row when the engine reports one (placeholder otherwise).
+    pub name: Option<String>,
+    pub arch: Option<String>,
+    pub fan: Option<f64>,
     pub util: Option<f64>,
     pub temp: Option<f64>,
     pub power: Option<f64>,
@@ -227,6 +233,37 @@ pub struct Instance {
     pub cpu_util: Option<f64>,
     pub ram_used: Option<f64>,
     pub ram_total: Option<f64>,
+    /// r11: host statics from `/metrics` `hardware_static` — CPU model,
+    /// core/thread counts, driver + CUDA versions, RAM type (when the
+    /// engine reports one). Rendered into the Hardware-tab heads/subs.
+    pub cpu_name: Option<String>,
+    pub cores: Option<i64>,
+    pub threads: Option<i64>,
+    pub driver: Option<String>,
+    pub cuda: Option<String>,
+    pub ram_type: Option<String>,
+    /// r11: dynamic CPU detail — per-CCD temperatures (the CPU-panel
+    /// temp stat renders their max), plus defensive power/clock keys the
+    /// engine may start reporting (placeholder until then).
+    pub cpu_ccd: Vec<f64>,
+    pub cpu_power: Option<f64>,
+    pub cpu_clock_ghz: Option<f64>,
+    /// r11: swap meter inputs (top-level `/metrics` `swap` object; the
+    /// row renders with `n/a` placeholders while the engine reports
+    /// none).
+    pub swap_used: Option<f64>,
+    pub swap_total: Option<f64>,
+    /// r11: Memory-panel stat inputs — RAM-resident experts bytes and
+    /// engine RSS bytes (placeholder until reported).
+    pub ram_experts_bytes: Option<f64>,
+    pub engine_rss_bytes: Option<f64>,
+    /// r11: experts head-sub inputs — resident/total expert counts from
+    /// the engine counters (`expert_slots` / `expert_total`).
+    pub expert_resident: Option<i64>,
+    pub expert_total: Option<i64>,
+    /// r11: last successful `/metrics` apply — feeds the experts
+    /// head-sub "looked up <age>" recency.
+    pub metrics_at: Option<std::time::Instant>,
     /// Retained requests, newest first — accumulated across polls
     /// (deduped by id), capped at MAX_RETAINED_REQUESTS.
     pub requests: Vec<RequestInfo>,
@@ -255,6 +292,22 @@ impl Instance {
             cpu_util: None,
             ram_used: None,
             ram_total: None,
+            cpu_name: None,
+            cores: None,
+            threads: None,
+            driver: None,
+            cuda: None,
+            ram_type: None,
+            cpu_ccd: Vec::new(),
+            cpu_power: None,
+            cpu_clock_ghz: None,
+            swap_used: None,
+            swap_total: None,
+            ram_experts_bytes: None,
+            engine_rss_bytes: None,
+            expert_resident: None,
+            expert_total: None,
+            metrics_at: None,
             requests: Vec::new(),
             totals: None,
             slots: None,
@@ -426,6 +479,48 @@ impl App {
             .get("hardware")
             .and_then(|h| h.get("ram_total"))
             .and_then(|c| c.as_f64());
+        // r11: host statics — CPU model/cores/threads, driver + CUDA,
+        // RAM type (defensive: absent keys stay `None` and render as
+        // placeholders).
+        if let Some(s) = v.get("hardware_static") {
+            inst.cpu_name = s
+                .get("cpu_name")
+                .and_then(|x| x.as_str())
+                .map(str::to_string);
+            inst.cores = s.get("cores").and_then(|x| x.as_i64());
+            inst.threads = s.get("threads").and_then(|x| x.as_i64());
+            inst.driver = s.get("driver").and_then(|x| x.as_str()).map(str::to_string);
+            inst.cuda = s.get("cuda").and_then(|x| x.as_str()).map(str::to_string);
+            inst.ram_type = s
+                .get("ram_type")
+                .and_then(|x| x.as_str())
+                .map(str::to_string);
+        }
+        // r11: dynamic CPU detail (per-CCD temps + defensive power/clock).
+        if let Some(h) = v.get("hardware") {
+            inst.cpu_ccd = h
+                .get("cpu_ccd")
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+                .unwrap_or_default();
+            inst.cpu_power = h.get("cpu_power").and_then(|x| x.as_f64());
+            inst.cpu_clock_ghz = h.get("cpu_clock_ghz").and_then(|x| x.as_f64());
+            inst.ram_experts_bytes = h
+                .get("ram_parts")
+                .and_then(|p| p.get("experts"))
+                .and_then(|x| x.as_f64());
+            inst.engine_rss_bytes = h
+                .get("engine_rss")
+                .or_else(|| h.get("engine_rss_bytes"))
+                .or_else(|| h.get("rss_bytes"))
+                .and_then(|x| x.as_f64());
+        }
+        // r11: swap meter inputs — top-level `swap` object when the
+        // engine reports one (`null`/absent keeps the `n/a` placeholders).
+        if let Some(s) = v.get("swap").and_then(|s| s.as_object()) {
+            inst.swap_used = s.get("used").and_then(|x| x.as_f64());
+            inst.swap_total = s.get("total").and_then(|x| x.as_f64());
+        }
         // r7: accumulate across polls — `/metrics` serves only the most
         // recent ~12 requests per poll, so merge each poll into the
         // retained buffer (dedupe by id, newest first) instead of
@@ -494,6 +589,18 @@ impl App {
                 ram: None,
             });
         }
+        // r11: experts head-sub counts (resident/total) straight from the
+        // engine counters — independent of the slot-derived split above.
+        inst.expert_resident = v
+            .get("engine")
+            .and_then(|e| e.get("expert_slots"))
+            .and_then(|x| x.as_i64());
+        inst.expert_total = v
+            .get("engine")
+            .and_then(|e| e.get("expert_total"))
+            .and_then(|x| x.as_i64());
+        // r11: recency stamp for the experts head-sub "looked up <age>".
+        inst.metrics_at = Some(std::time::Instant::now());
         self.rings.push_metrics(inst);
         self.retire_transient_status(idx);
     }
@@ -723,24 +830,52 @@ fn extract_gpus(v: &Value) -> Vec<GpuInfo> {
         .and_then(|h| h.get("gpus"))
         .and_then(|g| g.as_array())
         .map(|arr| {
+            // r11: statics (model name, architecture) ride a parallel
+            // `hardware_static.gpus` array, aligned by index; missing
+            // entries leave the head/sub slots on placeholders.
+            let statics = v
+                .get("hardware_static")
+                .and_then(|h| h.get("gpus"))
+                .and_then(|g| g.as_array());
             arr.iter()
-                .map(|g| GpuInfo {
-                    index: g.get("index").and_then(|x| x.as_i64()).unwrap_or(0),
-                    util: g.get("util").and_then(|x| x.as_f64()),
-                    temp: g.get("temp").and_then(|x| x.as_f64()),
-                    power: g.get("power").and_then(|x| x.as_f64()),
-                    power_limit: g.get("power_limit").and_then(|x| x.as_f64()),
-                    mem_used: g.get("mem_used").and_then(|x| x.as_f64()),
-                    mem_total: g.get("mem_total").and_then(|x| x.as_f64()),
-                    pcie_rx_mb: g.get("pcie_rx_mb").and_then(|x| x.as_f64()),
-                    pcie_tx_mb: g.get("pcie_tx_mb").and_then(|x| x.as_f64()),
-                    sm_clock: g.get("sm_clock").and_then(|x| x.as_i64()),
-                    mem_clock: g.get("mem_clock").and_then(|x| x.as_i64()),
-                    throttle: g
-                        .get("throttle")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string(),
+                .enumerate()
+                .map(|(pos, g)| {
+                    let index = g.get("index").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let stat = |key: &str| {
+                        statics.and_then(|s| {
+                            s.iter()
+                                .find(|e| {
+                                    e.get("index")
+                                        .and_then(|x| x.as_i64())
+                                        .is_none_or(|i| i == index)
+                                })
+                                .or_else(|| s.get(pos))
+                                .and_then(|e| e.get(key))
+                                .and_then(|x| x.as_str())
+                                .map(str::to_string)
+                        })
+                    };
+                    GpuInfo {
+                        index,
+                        name: stat("name"),
+                        arch: stat("arch"),
+                        fan: g.get("fan").and_then(|x| x.as_f64()),
+                        util: g.get("util").and_then(|x| x.as_f64()),
+                        temp: g.get("temp").and_then(|x| x.as_f64()),
+                        power: g.get("power").and_then(|x| x.as_f64()),
+                        power_limit: g.get("power_limit").and_then(|x| x.as_f64()),
+                        mem_used: g.get("mem_used").and_then(|x| x.as_f64()),
+                        mem_total: g.get("mem_total").and_then(|x| x.as_f64()),
+                        pcie_rx_mb: g.get("pcie_rx_mb").and_then(|x| x.as_f64()),
+                        pcie_tx_mb: g.get("pcie_tx_mb").and_then(|x| x.as_f64()),
+                        sm_clock: g.get("sm_clock").and_then(|x| x.as_i64()),
+                        mem_clock: g.get("mem_clock").and_then(|x| x.as_i64()),
+                        throttle: g
+                            .get("throttle")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    }
                 })
                 .collect()
         })
