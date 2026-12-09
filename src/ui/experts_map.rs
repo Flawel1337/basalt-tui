@@ -18,9 +18,11 @@
 //!   swatches per tier (`█vram █peer █ram █ssd`) above the map when the
 //!   inner width is ≥ 60 cols; narrower maps fold the legend into the
 //!   caption.
-//! - Caption: `{shown} of {total} shown · [tile] = hot (<1s) · brightness
-//!   = routed (relative)`; an empty experts_map degrades to caption-only
-//!   without panicking.
+//! - Self-explaining caption: `{shown} of {total} experts sampled · R×C
+//!   grid · [tile] = hot (<1s, top decile) · shades = routed` where N is
+//!   the rows × inner stride coverage and R×C are the live grid
+//!   dimensions; narrow maps fold the tier legend into the caption; an
+//!   empty experts_map degrades to caption-only without panicking.
 
 use ratatui::{
     Frame,
@@ -125,6 +127,45 @@ fn legend_strip_line(t: &Theme) -> Line<'static> {
     Line::from(tier_swatch_spans(t))
 }
 
+/// v12: self-explaining caption — `N of TOTAL experts sampled · R×C grid ·
+/// [tile] = hot (<1s, top decile) · shades = routed` where N is the rows ×
+/// inner stride coverage and R×C are the live grid dimensions, so the
+/// caption changes with window size/height by construction. Narrow maps
+/// fold the tier legend into the caption instead of the inline strip.
+fn caption_line(
+    t: &Theme,
+    shown: usize,
+    total: u64,
+    rows: usize,
+    inner_w: usize,
+    glyph: char,
+    legend_strip: bool,
+) -> Line<'static> {
+    let mut caption = Line::from(vec![
+        Span::styled(
+            format!("{shown} of {total} experts sampled"),
+            Style::new().fg(t.dim),
+        ),
+        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
+        Span::styled(
+            format!("{rows}\u{00d7}{inner_w} grid"),
+            Style::new().fg(t.dim),
+        ),
+        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
+        Span::styled(
+            format!("[{glyph}] = hot (<1s, top decile)"),
+            Style::new().fg(t.dim),
+        ),
+        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
+        Span::styled("shades = routed", Style::new().fg(t.dim)),
+    ]);
+    if !legend_strip {
+        caption.push_span(Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)));
+        caption.spans.extend(tier_swatch_spans(t));
+    }
+    caption
+}
+
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(
         widgets::panel(
@@ -152,8 +193,8 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         lines.push(Line::from(vec![
             Span::styled("no sampled experts yet...", Style::new().fg(t.dim)),
             Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
-            Span::styled("0 of 0 shown", Style::new().fg(t.dim)),
         ]));
+        lines.push(caption_line(t, 0, 0, rows, inner_w, glyphs.glyph(0, true), legend_strip));
         f.render_widget(Paragraph::new(lines), inner);
         return;
     };
@@ -208,30 +249,19 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             lines.push(Line::from(spans));
         }
     }
-    // v11: caption — count + hot + relative brightness. Narrow maps fold the
-    // tier legend into the caption; wide maps show it as the inline strip.
+    // v12: self-explaining caption — stride-coverage count, live grid
+    // dims, hot rule and shade encoding. Narrow maps fold the tier legend
+    // into the caption; wide maps show it as the inline strip.
     let shown = if n == 0 || cells == 0 { 0 } else { n.min(cells) };
-    let mut caption = Line::from(vec![
-        Span::styled(
-            format!("{shown} of {total} shown"),
-            Style::new().fg(t.dim),
-        ),
-        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
-        Span::styled(
-            format!("[{}] = hot (<1s)", glyphs.glyph(0, true)),
-            Style::new().fg(t.dim),
-        ),
-        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
-        Span::styled(
-            "brightness = routed (relative)",
-            Style::new().fg(t.dim),
-        ),
-    ]);
-    if !legend_strip {
-        caption.push_span(Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)));
-        caption.spans.extend(tier_swatch_spans(t));
-    }
-    lines.push(caption);
+    lines.push(caption_line(
+        t,
+        shown,
+        total,
+        rows,
+        inner_w,
+        glyphs.glyph(0, true),
+        legend_strip,
+    ));
 
     f.render_widget(Paragraph::new(lines), inner);
 }

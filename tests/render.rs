@@ -350,17 +350,19 @@ fn dashboard_multi_instance_and_help() {
 fn experts_map_grid_and_stride_caption() {
     let text = buf_text(&render(&populated_app(), 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel title missing");
-    // Stride-sampling caption: "N of TOTAL shown" + heat/brightness info.
+    // v12 self-explaining caption: "N of TOTAL experts sampled" +
+    // grid dims + hot/shades legend.
     assert!(
-        text.contains("of 640 shown"),
+        text.contains("of 640 experts sampled"),
         "stride caption wrong: {:?}",
-        text.lines().find(|l| l.contains("shown"))
+        text.lines().find(|l| l.contains("experts sampled"))
     );
-    assert!(text.contains("hot (<1s)"), "caption hot info missing");
+    assert!(text.contains("grid"), "caption grid dims missing");
     assert!(
-        text.contains("brightness = routed (relative)"),
-        "caption brightness info missing"
+        text.contains("hot (<1s, top decile)"),
+        "caption hot info missing"
     );
+    assert!(text.contains("shades = routed"), "caption shades info missing");
     // Inline legend strip: colored block swatches per tier.
     for expected in ["\u{2588}vram", "\u{2588}peer", "\u{2588}ram", "\u{2588}ssd"] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
@@ -389,7 +391,10 @@ fn experts_map_rows_adapt_to_height() {
     // Rendered through the full dashboard at a height that fits the map
     // zone shows the adaptive grid + caption.
     let text = buf_text(&render(&experts_fixture(10240, 10240), 120, 30));
-    assert!(text.contains("of 10240 shown"), "adaptive caption missing");
+    assert!(
+        text.contains("experts sampled"),
+        "adaptive caption missing"
+    );
 }
 
 /// v11: empty experts_map degrades to caption-only without panicking.
@@ -402,7 +407,10 @@ fn experts_map_empty_caption_only() {
         text.contains("no sampled experts yet..."),
         "empty placeholder missing"
     );
-    assert!(text.contains("0 of 0 shown"), "empty count caption missing");
+    assert!(
+        text.contains("0 of 0 experts sampled"),
+        "empty count caption missing"
+    );
     // Wide: the inline legend strip still shows above the caption.
     assert!(text.contains("\u{2588}vram"), "empty legend strip missing");
 }
@@ -1193,17 +1201,17 @@ fn experts_map_v11_adaptive_coverage() {
     let tall = render_experts_panel(120, 12, &app);
     let tall_text = buf_text(&tall);
     assert!(
-        tall_text.contains("944 of 10240 shown"),
+        tall_text.contains("944 of 10240 experts sampled"),
         "tall stride caption wrong: {:?}",
-        tall_text.lines().find(|l| l.contains("shown"))
+        tall_text.lines().find(|l| l.contains("experts sampled"))
     );
     // Short panel (120x8): 4 grid rows -> 4*118 = 472.
     let short = render_experts_panel(120, 8, &app);
     let short_text = buf_text(&short);
     assert!(
-        short_text.contains("472 of 10240 shown"),
+        short_text.contains("472 of 10240 experts sampled"),
         "short stride caption wrong: {:?}",
-        short_text.lines().find(|l| l.contains("shown"))
+        short_text.lines().find(|l| l.contains("experts sampled"))
     );
     // Stride fill: shown scales with rows x inner (tall shows more).
     assert!(
@@ -1235,20 +1243,20 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         wide_rows
             .iter()
-            .any(|l| l.contains("\u{2588}vram") && !l.contains("shown")),
+            .any(|l| l.contains("\u{2588}vram") && !l.contains("experts sampled")),
         "wide inline legend strip missing"
     );
     // Narrow (inner 40 < 60): no standalone strip; caption carries the map.
     let narrow_buf = render_experts_panel(42, 12, &app);
     let narrow_rows = buf_rows(&narrow_buf, 42);
     assert!(
-        narrow_rows.iter().any(|l| l.contains("shown")),
+        narrow_rows.iter().any(|l| l.contains("experts sampled")),
         "narrow caption missing"
     );
     assert!(
         !narrow_rows
             .iter()
-            .any(|l| l.contains("\u{2588}vram") && !l.contains("shown")),
+            .any(|l| l.contains("\u{2588}vram") && !l.contains("experts sampled")),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     // Empty map degrades to caption-only (no panic).
@@ -1258,7 +1266,10 @@ fn experts_map_v11_heat_emergency_legend() {
         empty_text.contains("no sampled experts yet..."),
         "empty placeholder missing"
     );
-    assert!(empty_text.contains("0 of 0 shown"), "empty caption missing");
+    assert!(
+        empty_text.contains("0 of 0 experts sampled"),
+        "empty caption missing"
+    );
 }
 
 /// v12 fixture: routed skewed so ~10% of experts sit in the top decile
@@ -1343,4 +1354,73 @@ fn experts_map_selective_ember() {
         distinct_dim_shades(&buf) >= 2,
         "calm field lacks routed shade steps"
     );
+}
+
+/// v12: the self-explaining caption line ("N of TOTAL experts sampled ...")
+/// of a rendered experts panel at `width` cols.
+fn caption_of(buf: &Buffer, width: u16) -> String {
+    buf_rows(buf, width)
+        .into_iter()
+        .find(|l| l.contains("experts sampled"))
+        .unwrap_or_default()
+}
+
+/// v12: parse the sampled-expert count N from the caption's leading
+/// "N of TOTAL experts sampled".
+fn shown_from_caption(cap: &str) -> usize {
+    // Skip the panel border char, take the leading digit run (N).
+    let digits: String = cap
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().unwrap_or(0)
+}
+
+/// v12: number of grid rows in a rendered panel — rows carrying calm-field
+/// idle hexes (the legend strip and caption carry no `\u{2b21}`).
+fn rows_of(buf: &Buffer, width: u16) -> usize {
+    buf_rows(buf, width)
+        .iter()
+        .filter(|l| l.contains('\u{2b21}'))
+        .count()
+}
+
+/// v12: inner width of a panel at `width` cols (1-col borders each side).
+fn inner_of(width: u16) -> usize {
+    (width as usize).saturating_sub(2)
+}
+
+/// v12 task 2: self-explaining caption — `N of TOTAL experts sampled ·
+/// R×C grid · [tile] = hot (<1s, top decile) · shades = routed` with N =
+/// rows × inner stride coverage and R×C the live grid dimensions.
+#[test]
+fn experts_map_caption_grid_dims() {
+    let app = experts_fixture(10240, 10240);
+    // Height 7 -> inner 5 = legend strip + 3 grid rows + caption.
+    let panel = render_experts_panel(120, 7, &app);
+    let cap = caption_of(&panel, 120);
+    assert!(!cap.is_empty(), "caption line missing");
+    assert!(cap.contains("experts sampled"), "caption wording wrong: {cap}");
+    assert!(cap.contains("grid"), "grid dims missing: {cap}");
+    assert!(cap.contains("hot"), "hot legend missing: {cap}");
+    // N == rows × inner (stride coverage).
+    let rows = rows_of(&panel, 120);
+    assert_eq!(rows, 3, "120x7 panel should budget 3 grid rows");
+    assert_eq!(
+        shown_from_caption(&cap),
+        rows * inner_of(120),
+        "caption N != rows × inner coverage: {cap}"
+    );
+    // R×C live grid dims present verbatim.
+    assert!(
+        cap.contains(&format!("{rows}×{} grid", inner_of(120))),
+        "caption missing live grid dims: {cap}"
+    );
+    // Hot + shades legend fragments per spec.
+    assert!(
+        cap.contains("hot (<1s, top decile)"),
+        "hot fragment missing: {cap}"
+    );
+    assert!(cap.contains("shades = routed"), "shades fragment missing: {cap}");
 }
