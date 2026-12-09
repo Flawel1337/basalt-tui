@@ -1004,10 +1004,15 @@ fn slots_narrow_tiers() {
     let buf = render_slots(40, &two_slot_fixture());
     let lines = buf_rows(&buf, 40);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     assert!(s0.contains('['), "meter survives narrow");
     assert!(!s0.contains("ctx"), "ctx drops first under 80 inner cols");
     assert!(s0.contains('%'), "pct survives middle tier");
     assert!(s0.contains("idle"), "state survives narrow");
+    // surviving columns keep constant starts across slots
+    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in middle tier");
+    assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
+    assert_eq!(pct_end_col(s0), Some(38 + 1), "pct band constant in middle tier");
     // Narrowest tier: <38 inner cols also drop pct; bar + label + state
     // survive with constant starts.
     let buf = render_slots(34, &two_slot_fixture()); // inner 32
