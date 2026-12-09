@@ -1,0 +1,737 @@
+//! App state: instances, views, ring buffers (sparkline history), snapshot
+//! extraction from raw Basalt JSON.
+
+use serde_json::Value;
+
+/// Sparkline history depth (samples).
+pub const RING_CAP: usize = 120;
+
+/// Fixed-capacity FIFO ring buffer: `push` evicts the oldest when full.
+#[derive(Debug, Clone)]
+pub struct Ring<T> {
+    buf: Vec<T>,
+    cap: usize,
+}
+
+impl<T: Clone> Default for Ring<T> {
+    fn default() -> Self {
+        Self::new(RING_CAP)
+    }
+}
+
+impl<T: Clone> Ring<T> {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(cap.max(1)),
+            cap: cap.max(1),
+        }
+    }
+
+    pub fn push(&mut self, v: T) {
+        if self.buf.len() == self.cap {
+            self.buf.remove(0);
+        }
+        self.buf.push(v);
+    }
+
+    /// Chronological order (oldest first).
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.buf.iter()
+    }
+
+    pub fn values(&self) -> Vec<T> {
+        self.buf.clone()
+    }
+
+    pub fn last(&self) -> Option<&T> {
+        self.buf.last()
+    }
+
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
+}
+
+/// Dashboard views (mirror the web dashboard tabs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Overview,
+    Requests,
+    Slots,
+    Hardware,
+    Logs,
+}
+
+impl View {
+    pub const ALL: [View; 5] = [
+        View::Overview,
+        View::Requests,
+        View::Slots,
+        View::Hardware,
+        View::Logs,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Overview => "Overview",
+            View::Requests => "Requests",
+            View::Slots => "Slots",
+            View::Hardware => "Hardware",
+            View::Logs => "Logs",
+        }
+    }
+}
+
+/// Connection state per instance (header state dot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnState {
+    Live,
+    Offline,
+    Unauthorized,
+    Unknown,
+}
+
+impl ConnState {
+    pub fn label(self) -> &'static str {
+        match self {
+            ConnState::Live => "LIVE",
+            ConnState::Offline => "OFFLINE",
+            ConnState::Unauthorized => "UNAUTH",
+            ConnState::Unknown => "...",
+        }
+    }
+}
+
+/// Logs view filter: `a` all / `w` warnings-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFilter {
+    All,
+    Warnings,
+}
+
+/// Expert-lookup split: where experts were served from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ExpertsInfo {
+    pub vram: Option<f64>,
+    pub pcie: Option<f64>,
+    pub ram: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuInfo {
+    pub index: i64,
+    pub util: Option<f64>,
+    pub temp: Option<f64>,
+    pub power: Option<f64>,
+    pub power_limit: Option<f64>,
+    pub mem_used: Option<f64>,
+    pub mem_total: Option<f64>,
+    pub pcie_rx_mb: Option<f64>,
+    pub pcie_tx_mb: Option<f64>,
+    pub sm_clock: Option<i64>,
+    pub mem_clock: Option<i64>,
+    pub throttle: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequestInfo {
+    pub id: String,
+    pub path: String,
+    pub slot: Option<i64>,
+    pub time: f64,
+    pub duration_s: Option<f64>,
+    pub output_tokens: Option<i64>,
+    pub decode_tok_s: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TotalsInfo {
+    pub requests: u64,
+    pub prompt: u64,
+    pub written: u64,
+    pub since: u64,
+}
+
+/// One configured instance plus everything we learned about it.
+#[derive(Debug)]
+pub struct Instance {
+    pub name: String,
+    pub url: String,
+    pub conn: ConnState,
+    pub detail: Option<String>,
+    pub loaded: Option<bool>,
+    pub model: Option<String>,
+    pub live_state: Option<String>,
+    pub decode_tps: Option<f64>,
+    pub prefill_tps: Option<f64>,
+    pub experts: Option<ExpertsInfo>,
+    pub gpus: Vec<GpuInfo>,
+    pub cpu_util: Option<f64>,
+    pub ram_used: Option<f64>,
+    pub ram_total: Option<f64>,
+    /// Recent requests, newest first (as served by `/metrics`).
+    pub requests: Vec<RequestInfo>,
+    pub totals: Option<TotalsInfo>,
+    /// Raw `/slots` body (array).
+    pub slots: Option<Value>,
+    /// Raw `/api/logs` body (object with `lines`).
+    pub logs: Option<Value>,
+}
+
+impl Instance {
+    pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: url.into(),
+            conn: ConnState::Unknown,
+            detail: None,
+            loaded: None,
+            model: None,
+            live_state: None,
+            decode_tps: None,
+            prefill_tps: None,
+            experts: None,
+            gpus: Vec::new(),
+            cpu_util: None,
+            ram_used: None,
+            ram_total: None,
+            requests: Vec::new(),
+            totals: None,
+            slots: None,
+            logs: None,
+        }
+    }
+}
+
+/// Sparkline history rings, fed from each accepted metrics snapshot.
+#[derive(Debug, Default)]
+pub struct Rings {
+    pub decode: Ring<f64>,
+    pub prefill: Ring<f64>,
+    pub gpu_temp: Ring<f64>,
+    pub gpu_power: Ring<f64>,
+    pub gpu_util: Ring<f64>,
+    pub cpu_util: Ring<f64>,
+}
+
+impl Rings {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Push one sample per available metric (skips `None` values).
+    pub fn push_metrics(&mut self, m: &Instance) {
+        if let Some(x) = m.decode_tps {
+            self.decode.push(x);
+        }
+        if let Some(x) = m.prefill_tps {
+            self.prefill.push(x);
+        }
+        if let Some(g) = m.gpus.first() {
+            if let Some(x) = g.temp {
+                self.gpu_temp.push(x);
+            }
+            if let Some(x) = g.power {
+                self.gpu_power.push(x);
+            }
+            if let Some(x) = g.util {
+                self.gpu_util.push(x);
+            }
+        }
+        if let Some(x) = m.cpu_util {
+            self.cpu_util.push(x);
+        }
+    }
+}
+
+/// Full application state.
+pub struct App {
+    pub instances: Vec<Instance>,
+    pub active: usize,
+    pub view: View,
+    pub frozen: bool,
+    pub theme_idx: usize,
+    pub rings: Rings,
+    pub status: Option<String>,
+    pub help: bool,
+    /// Request filter text (edited with `/`).
+    pub filter: String,
+    /// True while the filter input is being edited.
+    pub filtering: bool,
+    pub log_filter: LogFilter,
+    /// Set whenever the screen should be redrawn.
+    pub dirty: bool,
+}
+
+impl App {
+    pub fn new(instances: Vec<Instance>) -> Self {
+        Self {
+            instances,
+            active: 0,
+            view: View::Overview,
+            frozen: false,
+            theme_idx: 0,
+            rings: Rings::new(),
+            status: None,
+            help: false,
+            filter: String::new(),
+            filtering: false,
+            log_filter: LogFilter::All,
+            dirty: true,
+        }
+    }
+
+    pub fn active_instance(&self) -> &Instance {
+        &self.instances[self.active.min(self.instances.len() - 1)]
+    }
+
+    pub fn active_instance_mut(&mut self) -> &mut Instance {
+        let i = self.active.min(self.instances.len() - 1);
+        &mut self.instances[i]
+    }
+
+    /// Tab / Shift-Tab instance switching (wraps around).
+    pub fn cycle_instance(&mut self, dir: i32) {
+        if self.instances.len() <= 1 {
+            return;
+        }
+        let n = self.instances.len() as i32;
+        let idx = (self.active as i32 + dir).rem_euclid(n) as usize;
+        self.active = idx;
+        self.status = None;
+        self.dirty = true;
+    }
+
+    pub fn next_theme(&mut self) {
+        self.theme_idx = (self.theme_idx + 1) % crate::ui::THEME_COUNT;
+        self.dirty = true;
+    }
+
+    // ---- snapshot application ----
+
+    pub fn apply_metrics(&mut self, idx: usize, v: &Value) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.conn = ConnState::Live;
+        inst.detail = None;
+        if let Some(m) = v.get("engine").and_then(|e| e.get("model")).and_then(|m| m.as_str()) {
+            inst.model = Some(m.to_string());
+        }
+        if let Some(s) = v.get("live").and_then(|l| l.get("state")).and_then(|s| s.as_str()) {
+            inst.live_state = Some(s.to_string());
+        }
+        inst.decode_tps = extract_decode(v);
+        inst.prefill_tps = extract_prefill(v);
+        inst.gpus = extract_gpus(v);
+        inst.cpu_util = v
+            .get("hardware")
+            .and_then(|h| h.get("cpu"))
+            .and_then(|c| c.as_f64());
+        inst.ram_used = v
+            .get("hardware")
+            .and_then(|h| h.get("ram_used"))
+            .and_then(|c| c.as_f64());
+        inst.ram_total = v
+            .get("hardware")
+            .and_then(|h| h.get("ram_total"))
+            .and_then(|c| c.as_f64());
+        inst.requests = extract_requests(v);
+        inst.totals = v.get("totals").map(|t| TotalsInfo {
+            requests: t.get("requests").and_then(|x| x.as_u64()).unwrap_or(0),
+            prompt: t.get("prompt").and_then(|x| x.as_u64()).unwrap_or(0),
+            written: t.get("written").and_then(|x| x.as_u64()).unwrap_or(0),
+            since: t.get("since").and_then(|x| x.as_u64()).unwrap_or(0),
+        });
+        // Fallback experts split from engine counters (slots refine it later).
+        let total = v
+            .get("engine")
+            .and_then(|e| e.get("expert_total"))
+            .and_then(|x| x.as_f64())
+            .filter(|x| *x > 0.0);
+        let resident = v
+            .get("engine")
+            .and_then(|e| e.get("expert_slots"))
+            .and_then(|x| x.as_f64());
+        if let (Some(total), Some(resident)) = (total, resident) {
+            inst.experts = Some(ExpertsInfo {
+                vram: Some((resident / total).clamp(0.0, 1.0)),
+                pcie: None,
+                ram: None,
+            });
+        }
+        self.rings.push_metrics(inst);
+    }
+
+    pub fn apply_slots(&mut self, idx: usize, v: &Value) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.conn = ConnState::Live;
+        inst.slots = Some(v.clone());
+        // Expert-lookup split: average per-slot hit shares (peer = PCIe,
+        // cpu = RAM) across slots that report hit data.
+        if let Some(arr) = v.as_array() {
+            let mut n = 0usize;
+            let (mut vram, mut peer, mut cpu) = (0.0f64, 0.0f64, 0.0f64);
+            for slot in arr {
+                if let Some(hit) = slot.get("hit") {
+                    if let Some(x) = hit.get("vram").and_then(|x| x.as_f64()) {
+                        vram += x;
+                        peer += hit.get("peer").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        cpu += hit.get("cpu").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                inst.experts = Some(ExpertsInfo {
+                    vram: Some(vram / n as f64),
+                    pcie: Some(peer / n as f64),
+                    ram: Some(cpu / n as f64),
+                });
+            }
+        }
+    }
+
+    pub fn apply_logs(&mut self, idx: usize, v: &Value) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.conn = ConnState::Live;
+        inst.logs = Some(v.clone());
+    }
+
+    pub fn apply_health(&mut self, idx: usize, v: &Value) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.conn = ConnState::Live;
+        inst.detail = None;
+        inst.loaded = v.get("loaded").and_then(|x| x.as_bool());
+    }
+
+    pub fn mark_failed(&mut self, idx: usize, err: &str) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.conn = if err.contains("bad json") {
+            // Malformed body: skip snapshot, keep last data, note it.
+            ConnState::Live
+        } else {
+            match classify_err(err) {
+                ErrKind::Unauthorized => ConnState::Unauthorized,
+                ErrKind::Other => ConnState::Offline,
+            }
+        };
+        inst.detail = Some(err.to_string());
+        self.dirty = true;
+    }
+
+    pub fn action_done(&mut self, idx: usize, msg: &str, ok: bool) {
+        let Some(inst) = self.instances.get_mut(idx) else {
+            return;
+        };
+        inst.detail = if ok { None } else { Some(msg.to_string()) };
+        if ok {
+            self.status = Some(msg.to_string());
+        }
+        self.dirty = true;
+    }
+
+    /// Requests passing the active text filter (newest first).
+    pub fn filtered_requests(&self) -> Vec<&RequestInfo> {
+        let q = self.filter.trim().to_lowercase();
+        self.active_instance()
+            .requests
+            .iter()
+            .filter(|r| {
+                q.is_empty()
+                    || r.id.to_lowercase().contains(&q)
+                    || r.path.to_lowercase().contains(&q)
+                    || r.slot.map(|s| format!("s{s}")).unwrap_or_default().contains(&q)
+            })
+            .collect()
+    }
+
+    /// Log lines passing the active filter.
+    pub fn filtered_log_lines(&self) -> Vec<&serde_json::Map<String, Value>> {
+        let Some(logs) = &self.active_instance().logs else {
+            return Vec::new();
+        };
+        let Some(lines) = logs.get("lines").and_then(|l| l.as_array()) else {
+            return Vec::new();
+        };
+        lines
+            .iter()
+            .filter_map(|l| l.as_object())
+            .filter(|l| match self.log_filter {
+                LogFilter::All => true,
+                LogFilter::Warnings => {
+                    matches!(
+                        l.get("lvl").and_then(|x| x.as_str()),
+                        Some("warn") | Some("warning") | Some("error")
+                    )
+                }
+            })
+            .collect()
+    }
+}
+
+/// Messages flowing from poller / action tasks into the event loop.
+pub enum PollMsg {
+    /// Full `/metrics` body for instance `idx`.
+    Metrics(usize, serde_json::Value),
+    /// `/slots` body for instance `idx`.
+    Slots(usize, serde_json::Value),
+    /// `/api/logs` body for instance `idx`.
+    Logs(usize, serde_json::Value),
+    /// `/health` body for idle instance `idx`.
+    Health(usize, serde_json::Value),
+    /// Poll failure for instance `idx` (message text).
+    Failed(usize, String),
+    /// Action finished: instance, status text, success.
+    ActionDone(usize, String, bool),
+}
+
+/// How a poll failure should be classified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrKind {
+    Unauthorized,
+    Other,
+}
+
+pub fn classify_err(err: &str) -> ErrKind {
+    if err.contains("unauthorized") || err.contains("401") || err.contains("403") {
+        ErrKind::Unauthorized
+    } else {
+        ErrKind::Other
+    }
+}
+
+fn extract_decode(v: &Value) -> Option<f64> {
+    if let Some(x) = v
+        .get("live")
+        .and_then(|l| l.get("tok_s"))
+        .and_then(|x| x.as_f64())
+    {
+        return Some(x);
+    }
+    v.get("requests")
+        .and_then(|r| r.as_array())
+        .and_then(|a| a.first())
+        .and_then(|r| r.get("decode_tok_s"))
+        .and_then(|x| x.as_f64())
+}
+
+fn extract_prefill(v: &Value) -> Option<f64> {
+    if let Some(x) = v
+        .get("live")
+        .and_then(|l| l.get("prefill_tok_s_mean"))
+        .and_then(|x| x.as_f64())
+    {
+        return Some(x);
+    }
+    let r = v.get("requests")?.as_array()?.first()?;
+    let prompt = r.get("prompt_tokens").and_then(|x| x.as_f64())?;
+    let ms = r.get("prompt_ms").and_then(|x| x.as_f64()).filter(|x| *x > 0.0)?;
+    Some(prompt / (ms / 1000.0))
+}
+
+fn extract_gpus(v: &Value) -> Vec<GpuInfo> {
+    v.get("hardware")
+        .and_then(|h| h.get("gpus"))
+        .and_then(|g| g.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|g| {
+                    Some(GpuInfo {
+                        index: g.get("index").and_then(|x| x.as_i64()).unwrap_or(0),
+                        util: g.get("util").and_then(|x| x.as_f64()),
+                        temp: g.get("temp").and_then(|x| x.as_f64()),
+                        power: g.get("power").and_then(|x| x.as_f64()),
+                        power_limit: g.get("power_limit").and_then(|x| x.as_f64()),
+                        mem_used: g.get("mem_used").and_then(|x| x.as_f64()),
+                        mem_total: g.get("mem_total").and_then(|x| x.as_f64()),
+                        pcie_rx_mb: g.get("pcie_rx_mb").and_then(|x| x.as_f64()),
+                        pcie_tx_mb: g.get("pcie_tx_mb").and_then(|x| x.as_f64()),
+                        sm_clock: g.get("sm_clock").and_then(|x| x.as_i64()),
+                        mem_clock: g.get("mem_clock").and_then(|x| x.as_i64()),
+                        throttle: g
+                            .get("throttle")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn extract_requests(v: &Value) -> Vec<RequestInfo> {
+    v.get("requests")
+        .and_then(|r| r.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    Some(RequestInfo {
+                        id: r.get("id").and_then(|x| x.as_str())?.to_string(),
+                        path: r
+                            .get("path")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        slot: r.get("slot").and_then(|x| x.as_i64()),
+                        time: r.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        duration_s: r.get("duration_s").and_then(|x| x.as_f64()),
+                        output_tokens: r.get("output_tokens").and_then(|x| x.as_i64()),
+                        decode_tok_s: r.get("decode_tok_s").and_then(|x| x.as_f64()),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_push_evicts_oldest() {
+        let mut r = Ring::new(3);
+        assert!(r.is_empty());
+        r.push(1);
+        r.push(2);
+        r.push(3);
+        assert_eq!(r.values(), vec![1, 2, 3]);
+        r.push(4); // evicts 1
+        assert_eq!(r.values(), vec![2, 3, 4]);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.last(), Some(&4));
+        r.clear();
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn ring_default_capacity() {
+        let mut r: Ring<f64> = Ring::new(RING_CAP);
+        assert_eq!(r.len(), 0);
+        for i in 0..200 {
+            r.push(i as f64);
+        }
+        assert_eq!(r.len(), RING_CAP);
+        assert_eq!(r.values().first(), Some(&80.0)); // 200-120 oldest kept
+        assert_eq!(r.last(), Some(&199.0));
+    }
+
+    fn sample_metrics() -> Value {
+        serde_json::json!({
+            "engine": {"model": "TestModel", "expert_slots": 900, "expert_total": 1000},
+            "live": {"state": "idle", "tok_s": null, "prefill_tok_s_mean": null},
+            "requests": [{
+                "id": "r_1", "path": "/v1/chat/completions", "slot": 0,
+                "time": 100.0, "duration_s": 2.0, "output_tokens": 100,
+                "decode_tok_s": 250.0, "prompt_tokens": 500, "prompt_ms": 250.0
+            }],
+            "totals": {"requests": 5, "prompt": 5000, "written": 100, "since": 50},
+            "hardware": {
+                "cpu": 42.0, "ram_used": 1024.0, "ram_total": 2048.0,
+                "gpus": [{
+                    "index": 0, "util": 55, "temp": 48, "power": 120.0,
+                    "power_limit": 360.0, "mem_used": 1000.0, "mem_total": 2000.0,
+                    "pcie_rx_mb": 10.0, "pcie_tx_mb": 5.0, "sm_clock": 2800,
+                    "mem_clock": 14000, "throttle": ""
+                }]
+            }
+        })
+    }
+
+    #[test]
+    fn apply_metrics_extracts_and_fills_rings() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        app.apply_metrics(0, &sample_metrics());
+        let inst = app.active_instance();
+        assert_eq!(inst.conn, ConnState::Live);
+        assert_eq!(inst.model.as_deref(), Some("TestModel"));
+        assert_eq!(inst.decode_tps, Some(250.0)); // fallback: last request
+        assert_eq!(inst.prefill_tps, Some(2000.0)); // 500 tok / 0.25 s
+        assert_eq!(inst.gpus.len(), 1);
+        assert_eq!(inst.requests.len(), 1);
+        assert_eq!(inst.totals.as_ref().unwrap().requests, 5);
+        assert_eq!(
+            inst.experts.as_ref().unwrap().vram,
+            Some(0.9) // 900/1000 fallback
+        );
+        assert_eq!(app.rings.decode.len(), 1);
+        assert_eq!(app.rings.gpu_util.len(), 1);
+    }
+
+    #[test]
+    fn apply_slots_sets_expert_split() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        let slots = serde_json::json!([
+            {"hit": {"vram": 0.9, "peer": 0.05, "cpu": 0.05}},
+            {"hit": {"vram": 0.8, "peer": 0.1, "cpu": 0.1}}
+        ]);
+        app.apply_slots(0, &slots);
+        let e = app.active_instance().experts.as_ref().unwrap();
+        assert!((e.vram.unwrap() - 0.85).abs() < 1e-9);
+        assert!((e.pcie.unwrap() - 0.075).abs() < 1e-9);
+        assert!((e.ram.unwrap() - 0.075).abs() < 1e-9);
+    }
+
+    #[test]
+    fn instance_cycle_wraps() {
+        let mut app = App::new(vec![
+            Instance::new("a", "http://a"),
+            Instance::new("b", "http://b"),
+        ]);
+        app.cycle_instance(1);
+        assert_eq!(app.active, 1);
+        app.cycle_instance(1);
+        assert_eq!(app.active, 0);
+        app.cycle_instance(-1);
+        assert_eq!(app.active, 1);
+    }
+
+    #[test]
+    fn filters_work() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        app.apply_metrics(0, &sample_metrics());
+        app.filter = "r_1".into();
+        assert_eq!(app.filtered_requests().len(), 1);
+        app.filter = "nomatch".into();
+        assert_eq!(app.filtered_requests().len(), 0);
+        app.filter = String::new();
+        assert_eq!(app.filtered_requests().len(), 1);
+
+        let logs = serde_json::json!({"lines": [
+            {"id": 1, "lvl": "info", "msg": "a"},
+            {"id": 2, "lvl": "warn", "msg": "b"},
+            {"id": 3, "lvl": "error", "msg": "c"}
+        ]});
+        app.apply_logs(0, &logs);
+        assert_eq!(app.filtered_log_lines().len(), 3);
+        app.log_filter = LogFilter::Warnings;
+        assert_eq!(app.filtered_log_lines().len(), 2);
+    }
+
+    #[test]
+    fn err_classification() {
+        assert_eq!(
+            classify_err("unauthorized: HTTP 401"),
+            ErrKind::Unauthorized
+        );
+        assert_eq!(classify_err("network: connection refused"), ErrKind::Other);
+    }
+}
