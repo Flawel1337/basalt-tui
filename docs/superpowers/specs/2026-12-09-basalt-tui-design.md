@@ -221,3 +221,46 @@ Wireframe:
 |  ram       ▃▂▂▁▁▂▃▅▂▁▁▂  max 55                                    |
 |  PCIe      rx 14 MB/s · tx 7 MB/s                                 |
 ```
+
+### v5 — hardware panel breathing room + cube meters (owner feedback 2026-12-09)
+
+Owner: v4 panel "super clamped and not readable"; needs space between the HARDWARE
+rows; history labels are lower case; right-side values overflow; meters must be
+small cubes like btop, not filled bars.
+
+1. **Discrete cube meters:** filled `▰` / unfilled `▱` (square glyphs with built-in
+   gaps, btop-like) instead of solid `█`/`░` runs; >=1 filled segment for any
+   non-zero usage stays.
+2. **Reserved value columns:** every row reserves its value column up front (longest
+   value string per row kind, e.g. GPU "100 % 100 °C 999 / 999 W"), meter width =
+   inner width minus label minus reserved value column — values can never overflow
+   or collide with the meter at 90/120/140 cols.
+3. **Row breathing room:** one blank line between gauge rows (GPU0, VRAM, CPU, RAM)
+   and between history rows; SLOTS|HARDWARE Min raised to 16; at tight heights
+   (<32-row terminals) inter-row blanks collapse to group separators only
+   (GPU+VRAM block, CPU, RAM, history block), history trims before gauges.
+4. **Title-case history labels:** `GPU util`, `CPU`, `RAM` (matching the gauge
+   label style); PCIe row label stays `PCIe`; max label right-aligned in its own
+   reserved column.
+5. **Tests:** render tests assert cube glyphs, reserved value column (no overflow
+   at 90/120/140 cols), Title-case labels, blank-line spacing and the tight-height
+   collapse; existing tests stay green.
+6. Keys, other panels, data flow unchanged — rendering only.
+
+Wireframe:
+```
+| HARDWARE                                                              |
+|  GPU0  ▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱   5%  46 °C  58 / 360 W                     |
+|                                                                       |
+|  VRAM  ▰▰▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱  14.9 / 15.9 GiB                           |
+|                                                                       |
+|  CPU   ▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱  1%                                         |
+|                                                                       |
+|  RAM   ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱  37.0 / 62.7 GiB                           |
+|                                                                       |
+|  GPU util  ▁▂▃▅▂▁▂▃▄▂▁▂▃▄  max 26                                    |
+|  CPU       ▁▁▂▁▁▁▂▃▂▁▁▂▁▁  max 6                                      |
+|  RAM       ▃▂▂▁▁▂▃▅▂▁▁▂▃▂  max 59                                    |
+|                                                                       |
+|  PCIe     rx 6 MB/s · tx 3 MB/s                                      |
+```
