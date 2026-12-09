@@ -975,7 +975,7 @@ fn slots_fixed_grid_columns() {
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     // All column starts below include the panel's 1-col left border.
     // v9 plan (content cols): sN(3) | state(8) | meter(20) | pct(7) |
-    // ctx label(4) | ctx band(10) => meter at content col 11.
+    // gap(2) | ctx label(4) | ctx band(10) => meter at content col 11.
     const B: usize = 1; // border inset
     // meter bracket starts at the same column on both rows
     assert_eq!(col_of(s0, "["), col_of(s1, "["), "meter start aligned");
@@ -989,38 +989,48 @@ fn slots_fixed_grid_columns() {
     assert_eq!(pct_end_col(s0), Some(38 + B), "pct band ends at col 38");
     // ctx value right-aligned in its 10-wide band: same band end column
     assert_eq!(ctx_end_col(s0), ctx_end_col(s1), "ctx band aligned");
-    assert_eq!(ctx_end_col(s0), Some(51 + B), "ctx band ends at col 51");
+    assert_eq!(ctx_end_col(s0), Some(53 + B), "ctx band ends at col 53");
     // ctx label at its fixed column (4 incl. trailing space)
-    assert_eq!(col_of(s0, "ctx"), Some(38 + B), "ctx label fixed col");
+    assert_eq!(col_of(s0, "ctx"), Some(40 + B), "ctx label fixed col");
     // stats line indents to the meter start
     let st = lines.iter().find(|l| l.contains("draft")).unwrap();
     assert_eq!(col_of(st, "draft"), Some(11 + B), "stats indent to meter start");
 }
 
 #[test]
+fn slots_pct_ctx_gap() {
+    let buf = render_slots(64, &two_slot_fixture()); // inner 62 >= 56: full grid
+    let lines = buf_rows(&buf, 64);
+    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    let pct_end = pct_end_col(s0).expect("pct band present");
+    let ctx_start = col_of(s0, "ctx").expect("ctx label present");
+    assert_eq!(ctx_start - pct_end, 2, "2-space separator between pct and ctx");
+}
+
+#[test]
 fn slots_narrow_tiers() {
-    // Full tier: >=54 inner cols show the aligned ctx column; bar + label
-    // + state + pct + ctx all survive (3+8+20+7+4+10 = 52 fits at inner 62).
+    // Full tier: >=56 inner cols show the aligned ctx column; bar + label
+    // + state + pct + ctx all survive (3+8+20+7+2+4+10 = 54 fits at inner 62).
     let buf = render_slots(64, &two_slot_fixture());
     let lines = buf_rows(&buf, 64);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     assert!(s0.contains('['), "meter survives full tier");
-    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=54)");
+    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=56)");
     assert!(s0.contains('%'), "pct survives full tier");
     assert!(s0.contains("idle"), "state survives full tier");
     // surviving columns keep constant starts across slots
     assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in full tier");
     assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
     assert_eq!(pct_end_col(s0), Some(38 + 1), "pct band constant in full tier");
-    // Middle tier: <54 inner cols drop ctx first; bar + label + state +
+    // Middle tier: <56 inner cols drop ctx first; bar + label + state +
     // pct survive (3+8+20+7 = 38 min fits at inner 48).
     let buf = render_slots(50, &two_slot_fixture()); // inner 48
     let lines = buf_rows(&buf, 50);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     assert!(s0.contains('['), "meter survives narrow");
-    assert!(!s0.contains("ctx"), "ctx drops first under 54 inner cols");
+    assert!(!s0.contains("ctx"), "ctx drops first under 56 inner cols");
     assert!(s0.contains('%'), "pct survives middle tier");
     assert!(s0.contains("idle"), "state survives narrow");
     // surviving columns keep constant starts across slots
