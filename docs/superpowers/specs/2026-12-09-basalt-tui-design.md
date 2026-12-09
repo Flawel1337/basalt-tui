@@ -519,3 +519,36 @@ EXPERTS MAP
 640 of 10240 experts sampled · 3×213 grid · [⬢] = hot · shades = routed
 (brackets = inverted tile; hexes dim per tier, 2-3 shade steps = routed)
 ```
+
+### v13 — experts map dark field + text-only legend (owner feedback 2026-12-09)
+
+Owner: "still the whole stuff is orange, this is too bright. also hate the
+colored blocks before vram peer etc". Screenshot shows the field rendering as a
+solid ember-background band with dark dots, and the legend leading with
+saturated color blocks.
+
+1. **Dark field:** map cells keep the default panel background (no fills
+   anywhere in the field); tier identity comes from the glyph FOREGROUND color
+   (dim tier hue, 3-step shade by routed tercile). Ember inverted tiles stay
+   reserved for the v12 gate (recent < 1s AND top decile) and remain the only
+   background-painted cells — sparse orange pops on a dark grid.
+2. **Text-only legend:** drop the colored block swatches; the legend line is
+   plain tier names separated by " · " (`vram · peer · ram · ssd`), each word in
+   its dim tier foreground hue. Inline strip at inner ≥ 60, folded into the
+   caption below that. No block glyphs in the legend row.
+3. **Brightness guarantee:** dim shades [0.30, 0.45, 0.60] apply to foreground
+   luminance of the tier hue; panel background untouched. Ember tiles keep
+   ember bg + dark fg (unchanged from v12).
+4. **Tests:** field cells carry default background (assert bg == default on non-
+   ember cells); legend row contains tier names and no '█' block glyphs; ember
+   selectivity and caption grid-dims assertions unchanged; empty-map degradation
+   unchanged.
+5. Wireframe:
+```
+EXPERTS MAP
+vram · peer · ram · ssd                      (dim tier-hue text, no blocks)
+· · · [⬢] · · · · · [⬢] · · · · [⬢] · · · · · · [⬢] · · · · ·
+· · [⬢] · · · · · · · [⬢] · · · · · · · [⬢] · · · · · · · ·
+640 of 10240 experts sampled · 6×138 grid · [⬢] = hot (<1s, top decile)
+(brackets = inverted ember tile; dots = dim tier-hue glyphs on dark bg)
+```
