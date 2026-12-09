@@ -14,12 +14,12 @@ use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let chunks = if app.filtering {
-        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area)
-    } else {
-        Layout::vertical([Constraint::Min(0)]).split(area)
-    };
-    if app.filtering {
+    // The filter input row only exists while filtering; the table panel owns
+    // the remaining space in both states, so the panel rect never depends on
+    // which layout branch was taken.
+    let panel_area = if app.filtering {
+        let chunks =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area);
         f.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled("/ ", Style::new().fg(t.accent)),
@@ -27,7 +27,10 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             ])),
             chunks[0],
         );
-    }
+        chunks[1]
+    } else {
+        area
+    };
 
     let shown = app.filtered_requests().len();
     f.render_widget(
@@ -36,9 +39,9 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Style::new().fg(t.panel),
             Style::new().fg(t.accent2),
         ),
-        chunks[1],
+        panel_area,
     );
-    let inner = crate::ui::inner(chunks[1]);
+    let inner = crate::ui::inner(panel_area);
     let rows: Vec<Vec<String>> = app
         .filtered_requests()
         .into_iter()
