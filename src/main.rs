@@ -289,6 +289,13 @@ async fn run(
                             app.cycle_instance(-1);
                             let _ = active_tx.send(app.active);
                         }
+                        // Tab navigation: `1`–`4` jump to the drill-downs.
+                        KeyCode::Char(c @ '1'..='4') => {
+                            if let Some(v) = basalt_tui::state::view_for_digit(c) {
+                                app.view = v;
+                                app.dirty = true;
+                            }
+                        }
                         KeyCode::Char('u') => {
                             let idx = app.active;
                             let loaded = app.instances[idx].loaded.unwrap_or(false);

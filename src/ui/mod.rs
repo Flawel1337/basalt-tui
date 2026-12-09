@@ -219,7 +219,7 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ("Space", "freeze"),
         ("r", "refresh"),
         ("t", "theme"),
-        ("l", "logs"),
+        ("1-4", "tabs"),
         ("/", "filter"),
         ("?", "help"),
         ("^C", "quit"),
@@ -256,8 +256,8 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(Block::default().style(Style::new().bg(t.bg)), popup);
     let keys = [
         ("Tab / S-Tab", "switch instance"),
-        ("l", "toggle the logs panel"),
-        ("w", "logs: warnings-only (while panel open)"),
+        ("1-4", "switch tabs (Requests/Slots/Hardware/Logs)"),
+        ("w", "logs: warnings-only (in Logs tab)"),
         ("/", "filter requests by text"),
         ("u", "unload or load model"),
         ("x", "evict conversation cache"),
@@ -362,7 +362,7 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         )));
     }
     lines.push(Line::from(Span::styled(
-        "q/^C quit · Tab instance · l logs · / filter · ? help",
+        "q/^C quit · Tab instance · 1-4 tabs · / filter · ? help",
         Style::new().fg(t.dim),
     )));
     f.render_widget(

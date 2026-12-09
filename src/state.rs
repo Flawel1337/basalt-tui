@@ -99,6 +99,18 @@ impl View {
     }
 }
 
+/// Map a digit key (`'1'..='4'`) to its tab view; other chars are not
+/// tab keys. Single source of truth for the `1`–`4` bindings.
+pub fn view_for_digit(c: char) -> Option<View> {
+    match c {
+        '1' => Some(View::Requests),
+        '2' => Some(View::Slots),
+        '3' => Some(View::Hardware),
+        '4' => Some(View::Logs),
+        _ => None,
+    }
+}
+
 /// Connection state per instance (header state dot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {

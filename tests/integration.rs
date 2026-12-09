@@ -5,6 +5,28 @@ mod common;
 use basalt_tui::api::{ApiError, BasaltClient};
 use basalt_tui::state::{App, ConnState, Instance};
 
+/// Task 4: digit keys select tabs — the `view_for_digit` mapping the
+/// event loop binds `1`–`4` to (the harness has no key-application
+/// helper, so the mapping function is tested directly).
+#[test]
+fn digit_keys_select_tabs() {
+    use basalt_tui::state::{View, view_for_digit};
+    // Digits map 1:1 onto the four tabs, in tab order.
+    assert_eq!(view_for_digit('1'), Some(View::Requests));
+    assert_eq!(view_for_digit('2'), Some(View::Slots));
+    assert_eq!(view_for_digit('3'), Some(View::Hardware));
+    assert_eq!(view_for_digit('4'), Some(View::Logs));
+    assert_eq!(View::ALL[0], View::Requests);
+    assert_eq!(View::ALL[3], View::Logs);
+    // Non-tab chars and out-of-range digits are not tab keys.
+    assert_eq!(view_for_digit('l'), None); // the old logs toggle is retired
+    assert_eq!(view_for_digit('5'), None);
+    assert_eq!(view_for_digit('x'), None);
+    // The app defaults to the first tab.
+    let app = App::new(vec![Instance::new("keys", "http://keys.invalid")]);
+    assert_eq!(app.view, View::ALL[0]);
+}
+
 #[tokio::test]
 async fn poll_flow_metrics_slots_logs() {
     let srv = common::MockServer::start();
