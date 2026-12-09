@@ -1,21 +1,23 @@
-//! EXPERTS MAP (v11 inverted-ember mosaic): full-width row between the
-//! SLOTS|HARDWARE row and RECENT REQUESTS. TUI mirror of the web
+//! EXPERTS MAP (v12 selective ember + calm field): full-width row between
+//! the SLOTS|HARDWARE row and RECENT REQUESTS. TUI mirror of the web
 //! dashboard's hex expert map.
 //!
-//! v11 reworks the map as an inverted-ember mosaic:
-//! - Adaptive coverage: grid rows adapt to the panel zone height (min 3,
-//!   max 8); experts are stride-sampled evenly so shown ≈ rows × inner
-//!   cols instead of a fixed 640 cap.
-//! - Relative heat: routed brightness uses 4 shades quantiled against the
-//!   current window max (not absolute counts), so light traffic still
-//!   shows contrast.
-//! - Inverted ember tiles: experts with `recent < 1.0s` render inverted —
-//!   ember background, dark (`ember_fg`) foreground hex glyph — so hot
-//!   experts pop as lit tiles; idle experts stay quiet tier-colored hexes
-//!   (`⬡`) with the relative brightness shades.
-//! - Inline legend strip: one thin row of colored block swatches per tier
-//!   (`█vram █peer █ram █ssd`) above the map when the inner width is ≥ 60
-//!   cols; narrower maps fold the legend into the caption.
+//! v12 calms the v11 inverted-ember mosaic:
+//! - Selective ember: inverted ember tiles (ember background, dark
+//!   `ember_fg` foreground hex glyph) ONLY when `recent < 1.0s` AND the
+//!   expert's window-routed is in the top decile of the current sample —
+//!   the decile threshold is computed per poll from the routed array, so
+//!   "hot" means hot, not "touched at all".
+//! - Calm field: all other cells render a dim single muted shade per tier
+//!   (no background fills); routed activity shows as 3 subtle glyph-shade
+//!   steps (dim → mid) by routed quantile within the dim range.
+//! - Adaptive coverage (v11, kept): grid rows adapt to the panel zone
+//!   height (min 3, max 8); experts are stride-sampled evenly so
+//!   shown ≈ rows × inner cols.
+//! - Inline legend strip (v11, kept): one thin row of colored block
+//!   swatches per tier (`█vram █peer █ram █ssd`) above the map when the
+//!   inner width is ≥ 60 cols; narrower maps fold the legend into the
+//!   caption.
 //! - Caption: `{shown} of {total} shown · [tile] = hot (<1s) · brightness
 //!   = routed (relative)`; an empty experts_map degrades to caption-only
 //!   without panicking.
@@ -63,23 +65,42 @@ fn rgb(c: Color) -> (u8, u8, u8) {
     }
 }
 
-/// v11: brightness multipliers for the 4 relative shades.
-const SHADES: [f64; 4] = [0.45, 0.65, 0.85, 1.0];
+/// v12: dim-range multipliers for the calm field — 3 subtle steps
+/// (dim → mid) within the dim range, applied to the per-tier base hue.
+const DIM_SHADES: [f64; 3] = [0.30, 0.45, 0.60];
 
-/// v11: relative heat — a routed count mapped to one of 4 shade levels
-/// (0..=3) against the current window max (not absolute counts), so light
-/// traffic still shows contrast. A zero/empty window collapses to level 0.
-fn shade_level(value: f64, max_routed: f64) -> usize {
-    if max_routed <= 0.0 || !value.is_finite() {
-        0
-    } else {
-        ((value / max_routed) * 4.0).floor() as usize
+/// v12: routed quantile step (0..=2) for the calm field — tercile
+/// thresholds against the sorted routed sample of the current poll, so
+/// the shade steps stay relative under light traffic. Empty/invalid
+/// collapses to step 0.
+fn routed_step(value: f64, sorted: &[f64]) -> usize {
+    if sorted.is_empty() || !value.is_finite() {
+        return 0;
     }
-    .min(3)
+    let last = sorted.len() - 1;
+    let q33 = sorted[((last as f64 / 3.0).round()) as usize];
+    let q67 = sorted[((2.0 * last as f64 / 3.0).round()) as usize];
+    if value < q33 {
+        0
+    } else if value < q67 {
+        1
+    } else {
+        2
+    }
+}
+
+/// v12: top-decile routed threshold of the current sample — the 90th
+/// percentile of the sorted routed array, computed per poll.
+fn decile_threshold(sorted: &[f64]) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let last = sorted.len() - 1;
+    sorted[((0.9 * last as f64).round()) as usize]
 }
 
 fn shade(base: (u8, u8, u8), level: usize) -> Color {
-    let m = SHADES[level.min(3)];
+    let m = DIM_SHADES[level.min(DIM_SHADES.len() - 1)];
     Color::Rgb(
         ((base.0 as f64) * m).round() as u8,
         ((base.1 as f64) * m).round() as u8,
@@ -140,8 +161,11 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let n = m.tier.len();
     let cells = inner_w.saturating_mul(rows);
     let total = m.total.max(n as u64);
-    // v11: relative heat — window max for the 4 shade levels.
-    let max_routed = m.routed.iter().copied().fold(0.0f64, f64::max);
+    // v12: per-poll routed quantiles — the top-decile threshold for ember
+    // selection and the tercile steps for the calm field's dim shades.
+    let mut sorted = m.routed.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let decile = decile_threshold(&sorted);
 
     if legend_strip {
         lines.push(legend_strip_line(t));
@@ -167,15 +191,17 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 let tier = m.tier[e];
                 let routed = m.routed.get(e).copied().unwrap_or(0.0);
                 let recent = m.recent.get(e).copied().unwrap_or(0.0);
-                let hot = recent < 1.0;
+                // v12: selective ember — hot means recent < 1s AND routed
+                // in the top decile of the current sample; everything else
+                // stays in the dim calm field.
+                let hot = recent < 1.0 && routed >= decile;
                 let style = if hot {
-                    // v11: inverted ember tile — ember bg, dark fg glyph.
+                    // Inverted ember tile — ember bg, dark fg glyph.
                     Style::new().bg(t.ember).fg(t.ember_fg)
                 } else {
-                    Style::new().fg(shade(
-                        tier_base(t, tier),
-                        shade_level(routed, max_routed),
-                    ))
+                    // Calm field: dim single muted shade per tier, 3 subtle
+                    // routed-quantile steps within the dim range, no bg.
+                    Style::new().fg(shade(tier_base(t, tier), routed_step(routed, &sorted)))
                 };
                 spans.push(Span::styled(glyphs.glyph(tier, hot).to_string(), style));
             }

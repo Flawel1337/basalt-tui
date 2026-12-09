@@ -1157,9 +1157,9 @@ fn render_experts_panel(width: u16, height: u16, app: &App) -> Buffer {
     term.backend().buffer().clone()
 }
 
-/// v11: distinct foreground colors among idle (`\u{2b21}`) grid cells — the
-/// 4 relative brightness shades.
-fn distinct_idle_shades(buf: &Buffer) -> usize {
+/// v12: distinct foreground colors among idle (`\u{2b21}`) grid cells — the
+/// 2-3 dim-range shade steps of the calm field.
+fn distinct_dim_shades(buf: &Buffer) -> usize {
     let mut shades: Vec<ratatui::style::Color> = Vec::new();
     for cell in buf.content() {
         if cell.symbol() == "\u{2b21}" {
@@ -1219,9 +1219,9 @@ fn experts_map_v11_heat_emergency_legend() {
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
     // Tall panel (120x12): 8 rows of grid.
     let buf = render_experts_panel(120, 12, &app);
-    // 4 distinct relative brightness shades across idle cells.
-    let shades = distinct_idle_shades(&buf);
-    assert!(shades >= 4, "expected >=4 shades, got {shades}");
+    // v12: 2-3 dim-range shade steps across calm-field cells.
+    let shades = distinct_dim_shades(&buf);
+    assert!(shades >= 2, "expected >=2 shade steps, got {shades}");
     // Inverted ember tiles: bg = ember, fg = ember_fg (dark), inverted.
     let ember_styles = ember_cell_styles(&buf);
     assert!(!ember_styles.is_empty(), "no ember tiles rendered");
@@ -1259,4 +1259,88 @@ fn experts_map_v11_heat_emergency_legend() {
         "empty placeholder missing"
     );
     assert!(empty_text.contains("0 of 0 shown"), "empty caption missing");
+}
+
+/// v12 fixture: routed skewed so ~10% of experts sit in the top decile
+/// (high routed) and the rest are low; recent alternates so only a subset
+/// of the top decile is also < 1s (selective ember).
+fn experts_fixture_with_decile_routed() -> App {
+    let mut app = experts_fixture(1000, 10240);
+    if let Some(m) = app.active_instance_mut().experts_map.as_mut() {
+        let n = m.routed.len();
+        for i in 0..n {
+            m.routed[i] = if i % 10 == 0 {
+                50.0 + (i % 7) as f64
+            } else {
+                (i % 5) as f64
+            };
+            m.recent[i] = if i % 3 == 0 { 0.5 } else { 5.0 };
+        }
+    }
+    app
+}
+
+/// v12: cells carrying a real background fill (the inverted ember tiles);
+/// the caption's decorative [tile] marker and legend swatches use Reset bg.
+fn inverted_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+    let mut cells = Vec::new();
+    for cell in buf.content() {
+        if cell.symbol() != " " && cell.bg != ratatui::style::Color::Reset {
+            cells.push((cell.fg, cell.bg));
+        }
+    }
+    cells
+}
+
+/// v12: calm-field cells — idle hexes (`\u{2b21}`) with a dim fg and no bg
+/// fill; returns (fg, bg) per cell.
+fn dim_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+    let mut cells = Vec::new();
+    for cell in buf.content() {
+        if cell.symbol() == "\u{2b21}" {
+            cells.push((cell.fg, cell.bg));
+        }
+    }
+    cells
+}
+
+/// v12: number of rendered grid cells (inverted + calm hexes; caption and
+/// legend markers are excluded by the helpers' bg/symbol filters).
+fn shown_count(buf: &Buffer) -> usize {
+    inverted_cells(buf).len() + dim_cells(buf).len()
+}
+
+/// v12 task 1: selective ember — inverted tiles only for top-decile routed
+/// AND recent < 1s; the calm field is dim per-tier shades with no bg fills
+/// and 2-3 routed shade steps.
+#[test]
+fn experts_map_selective_ember() {
+    let app = experts_fixture_with_decile_routed(); // ~10% high routed, rest low
+    let buf = render_experts_panel(120, 6, &app);
+    // Only top-decile + recent<1s cells carry inverted style: ~1/3 of the
+    // top decile here, so well under 10% of shown cells (+2 slack).
+    let inverted = inverted_cells(&buf);
+    let shown = shown_count(&buf);
+    assert!(shown > 0, "grid did not render");
+    assert!(
+        inverted.len() <= shown / 10 + 2,
+        "ember not selective: {} of {shown} inverted",
+        inverted.len()
+    );
+    // Non-hot cells: dim tier hue, no background fill.
+    let dim = dim_cells(&buf);
+    assert!(
+        dim.len() >= shown - inverted.len(),
+        "calm field incomplete: {} dim of {shown} shown",
+        dim.len()
+    );
+    assert!(
+        dim.iter().all(|c| c.1 == ratatui::style::Color::Reset),
+        "calm cells must not carry background fills"
+    );
+    // 2-3 subtle shade steps exist among dim cells (routed quantile).
+    assert!(
+        distinct_dim_shades(&buf) >= 2,
+        "calm field lacks routed shade steps"
+    );
 }
