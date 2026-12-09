@@ -100,6 +100,11 @@ fn populated_app() -> App {
             duration_s: Some(12.5),
             output_tokens: Some(256),
             decode_tok_s: Some(20.5),
+            prompt_tokens: Some(117898),
+            reused: Some(117608),
+            ttft_s: Some(0.34),
+            hit_rate: Some(0.889),
+            finish: Some("stop".into()),
         },
         RequestInfo {
             id: "req-bbb".into(),
@@ -109,6 +114,11 @@ fn populated_app() -> App {
             duration_s: None,
             output_tokens: None,
             decode_tok_s: None,
+            prompt_tokens: None,
+            reused: None,
+            ttft_s: None,
+            hit_rate: None,
+            finish: None,
         },
     ];
     inst.totals = Some(TotalsInfo {
@@ -679,6 +689,11 @@ fn twelve_requests_app() -> App {
             duration_s: Some(3.5 + i as f64),
             output_tokens: Some(100 + i * 50),
             decode_tok_s: Some(200.0 + i as f64),
+            prompt_tokens: Some(117_898 - i as i64 * 1_000),
+            reused: Some(117_608 - i as i64 * 1_000),
+            ttft_s: Some(0.34 + i as f64 * 0.01),
+            hit_rate: Some(0.889 - i as f64 * 0.01),
+            finish: Some("stop".into()),
         })
         .collect();
     app

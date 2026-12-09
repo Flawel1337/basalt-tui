@@ -124,3 +124,41 @@ async fn transient_status_cleared_after_evict_poll() {
     assert_eq!(app.status, None);
     assert!(app.dirty);
 }
+
+/// v8: RequestInfo extends the /metrics request entries with prompt/cache/
+/// ttft/hit fields (plus `finish`, stored but undisplayed); missing fields
+/// parse to None.
+#[test]
+fn request_info_parses_new_fields() {
+    let mut app = App::new(vec![Instance::new("t", "http://t.invalid")]);
+    app.apply_metrics(0, &serde_json::json!({
+        "requests": [
+            {
+                "id": "r_1", "path": "/v1/chat/completions", "slot": 1, "time": 1.0,
+                "duration_s": 2.0, "output_tokens": 376, "decode_tok_s": 222.1,
+                "prompt_tokens": 117898, "reused": 117608, "ttft_s": 0.34,
+                "hit_rate": 0.889, "finish": "stop"
+            },
+            {
+                "id": "r_2", "path": "/v1/completions", "time": 2.0
+            }
+        ]
+    }));
+    let reqs = &app.active_instance().requests;
+    assert_eq!(reqs.len(), 2);
+    let ri = &reqs[0];
+    assert_eq!(ri.id, "r_1");
+    assert_eq!(ri.prompt_tokens, Some(117898));
+    assert_eq!(ri.reused, Some(117608));
+    assert_eq!(ri.ttft_s, Some(0.34));
+    assert_eq!(ri.hit_rate, Some(0.889));
+    assert_eq!(ri.finish.as_deref(), Some("stop"));
+    // Missing optional fields -> None.
+    let ri2 = &reqs[1];
+    assert_eq!(ri2.prompt_tokens, None);
+    assert_eq!(ri2.reused, None);
+    assert_eq!(ri2.ttft_s, None);
+    assert_eq!(ri2.hit_rate, None);
+    assert_eq!(ri2.finish, None);
+    assert_eq!(ri2.slot, None);
+}

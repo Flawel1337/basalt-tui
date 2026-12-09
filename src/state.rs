@@ -161,6 +161,15 @@ pub struct RequestInfo {
     pub duration_s: Option<f64>,
     pub output_tokens: Option<i64>,
     pub decode_tok_s: Option<f64>,
+    /// v8: prompt size + cached/reused prefix size, K-notation in the table.
+    pub prompt_tokens: Option<i64>,
+    pub reused: Option<i64>,
+    /// v8: time-to-first-token in seconds (`0.34s` format).
+    pub ttft_s: Option<f64>,
+    /// v8: cache hit ratio 0..=1 (`89%` format).
+    pub hit_rate: Option<f64>,
+    /// v8: parsed and stored, but not displayed yet (reserved).
+    pub finish: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -682,6 +691,11 @@ fn extract_requests(v: &Value) -> Vec<RequestInfo> {
                         duration_s: r.get("duration_s").and_then(|x| x.as_f64()),
                         output_tokens: r.get("output_tokens").and_then(|x| x.as_i64()),
                         decode_tok_s: r.get("decode_tok_s").and_then(|x| x.as_f64()),
+                        prompt_tokens: r.get("prompt_tokens").and_then(|x| x.as_i64()),
+                        reused: r.get("reused").and_then(|x| x.as_i64()),
+                        ttft_s: r.get("ttft_s").and_then(|x| x.as_f64()),
+                        hit_rate: r.get("hit_rate").and_then(|x| x.as_f64()),
+                        finish: r.get("finish").and_then(|x| x.as_str()).map(str::to_string),
                     })
                 })
                 .collect()
