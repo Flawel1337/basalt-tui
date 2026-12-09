@@ -166,6 +166,44 @@ pub fn percent(v: f64) -> String {
     }
 }
 
+/// v8 requests-table formatters: K-notation token counts, TTFT and cache
+/// hit%. Missing values render as `\u{2013}` (en dash) at callers via
+/// `dash_or`; the concrete formatters guard non-finite/negative input the
+/// same way.
+
+/// Token count in K notation: `117.9K` for 117898, plain `980` below 1K.
+pub fn k_tokens(v: i64) -> String {
+    if v >= 1000 {
+        format!("{:.1}K", v as f64 / 1000.0)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// Time-to-first-token: `0.34s` (two decimals, tight unit).
+pub fn ttft(v: f64) -> String {
+    if v.is_finite() && v >= 0.0 {
+        format!("{:.2}s", v)
+    } else {
+        "\u{2013}".into()
+    }
+}
+
+/// Cache hit ratio (0..=1) -> whole percent: `89%`.
+pub fn hit_pct(v: f64) -> String {
+    if v.is_finite() && v >= 0.0 {
+        format!("{:.0}%", v * 100.0)
+    } else {
+        "\u{2013}".into()
+    }
+}
+
+/// Apply `f` to `Some(v)`, otherwise the en-dash placeholder `\u{2013}`
+/// (v8 missing-value convention for fixed-width table cells).
+pub fn dash_or<T, F: Fn(T) -> String>(v: Option<T>, f: F) -> String {
+    v.map(f).unwrap_or_else(|| "\u{2013}".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +305,25 @@ mod tests {
         assert_eq!(mem(Some(512.0 * 1024.0 * 1024.0), Some(1024.0 * 1024.0 * 1024.0)), "0.5 / 1.0GiB");
         assert_eq!(mem(None, Some(16.0 * gib)), "\u{2014}");
         assert_eq!(mem(Some(1.0), Some(0.0)), "\u{2014}");
+    }
+
+    /// v8: requests-table formatters — K notation, TTFT, hit%, dash missing.
+    #[test]
+    fn k_notation_and_ttft_hit() {
+        assert_eq!(k_tokens(117898), "117.9K");
+        assert_eq!(k_tokens(980), "980");
+        assert_eq!(k_tokens(1000), "1.0K");
+        assert_eq!(k_tokens(0), "0");
+        assert_eq!(ttft(0.34), "0.34s");
+        assert_eq!(ttft(1.5), "1.50s");
+        assert_eq!(hit_pct(0.889), "89%");
+        assert_eq!(hit_pct(1.0), "100%");
+        assert_eq!(hit_pct(f64::NAN), "\u{2013}");
+        assert_eq!(ttft(-1.0), "\u{2013}");
+        // Missing-value helper: None -> en-dash placeholder, Some -> f(v).
+        assert_eq!(dash_or(None::<i64>, k_tokens), "\u{2013}");
+        assert_eq!(dash_or(Some(117898), k_tokens), "117.9K");
+        assert_eq!(dash_or(None::<f64>, ttft), "\u{2013}");
     }
 
     #[test]
