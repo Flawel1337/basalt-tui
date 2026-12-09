@@ -227,7 +227,8 @@ pub struct Instance {
     pub cpu_util: Option<f64>,
     pub ram_used: Option<f64>,
     pub ram_total: Option<f64>,
-    /// Recent requests, newest first (as served by `/metrics`).
+    /// Retained requests, newest first — accumulated across polls
+    /// (deduped by id), capped at MAX_RETAINED_REQUESTS.
     pub requests: Vec<RequestInfo>,
     pub totals: Option<TotalsInfo>,
     /// Raw `/slots` body (array).
@@ -425,10 +426,23 @@ impl App {
             .get("hardware")
             .and_then(|h| h.get("ram_total"))
             .and_then(|c| c.as_f64());
-        // r6: cap retained requests so RAM stays bounded; the oldest
-        // (beyond-cap) entries are dropped — `extract_requests` serves
-        // newest first.
-        inst.requests = extract_requests(v);
+        // r7: accumulate across polls — `/metrics` serves only the most
+        // recent ~12 requests per poll, so merge each poll into the
+        // retained buffer (dedupe by id, newest first) instead of
+        // replacing it, then cap at MAX_RETAINED_REQUESTS so RAM stays
+        // bounded (`extract_requests` serves newest first).
+        let fresh = extract_requests(v);
+        let mut merged: Vec<RequestInfo> = Vec::with_capacity(fresh.len() + inst.requests.len());
+        let mut seen: std::collections::HashSet<String> =
+            std::collections::HashSet::with_capacity(fresh.len() + inst.requests.len());
+        // Fresh poll entries first (newest), then the retained history;
+        // duplicates keep only their first (newest) copy.
+        for r in fresh.into_iter().chain(inst.requests.drain(..)) {
+            if seen.insert(r.id.clone()) {
+                merged.push(r);
+            }
+        }
+        inst.requests = merged;
         inst.requests.truncate(MAX_RETAINED_REQUESTS);
         inst.experts_map = v.get("experts_map").map(|m| ExpertsMap {
             total: m.get("total").and_then(|x| x.as_u64()).unwrap_or(0),
@@ -808,6 +822,64 @@ mod tests {
             app.instances[0].requests.len(),
             MAX_RETAINED_REQUESTS,
             "retained requests must respect the RAM cap"
+        );
+    }
+
+    /// r7: each poll's requests ACCUMULATE into the retained buffer —
+    /// the engine only serves the most recent ~12 per poll, so two
+    /// polls with different sets must both survive, newest first, with
+    /// no duplicate ids.
+    #[test]
+    fn apply_metrics_accumulates_and_dedupes_across_polls() {
+        let mut app = App::new(vec![Instance::new("a", "http://a.invalid")]);
+        let poll1: Vec<Value> = (0..5)
+            .rev()
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("req-{i}"),
+                    "path": "/v1/chat/completions",
+                    "prompt_tokens": 100 + i,
+                })
+            })
+            .collect();
+        app.apply_metrics(0, &serde_json::json!({ "requests": poll1 }));
+        assert_eq!(app.instances[0].requests.len(), 5);
+        // Second poll: one repeated id (req-4, still serving) + new ids.
+        let poll2: Vec<Value> = (3..9)
+            .rev()
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("req-{i}"),
+                    "path": "/v1/completions",
+                    "prompt_tokens": 200 + i,
+                })
+            })
+            .collect();
+        app.apply_metrics(0, &serde_json::json!({ "requests": poll2 }));
+        let ids: Vec<&str> = app.instances[0]
+            .requests
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        // req-0..2 retained from poll 1, req-3..8 fresh from poll 2;
+        // req-4 appears once (newest copy wins), newest first.
+        assert_eq!(
+            ids,
+            vec![
+                "req-8", "req-7", "req-6", "req-5", "req-4", "req-3", "req-2", "req-1", "req-0"
+            ],
+            "accumulated buffer must be newest-first and deduped by id"
+        );
+        // The repeated id keeps the NEWEST copy (poll-2 data).
+        let r4 = app.instances[0]
+            .requests
+            .iter()
+            .find(|r| r.id == "req-4")
+            .unwrap();
+        assert_eq!(
+            r4.prompt_tokens,
+            Some(204),
+            "dedupe must keep the newest copy"
         );
     }
 
