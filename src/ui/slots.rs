@@ -106,9 +106,9 @@ fn render_cards(slots: &[&serde_json::Value], area: Rect, f: &mut Frame, t: &The
 /// One slot card with a FIXED 4-row structure — every row always renders
 /// (placeholders when a value is absent), so the layout never shifts as
 /// slot state changes between polls:
-///   1. ctx size (left) + status pill (right)
-///   2. fluid ctx meter + pct
-///   3. used/total tokens (left) + generations (right)
+///   1. ctx size (left) + status pill (right, flush at the inner edge)
+///   2. fluid ctx meter spanning the full inner width
+///   3. used/total tokens + labelled used % (left) + generations (right, flush)
 ///   4. resident-expert hit breakdown
 fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
     let id = slot.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
@@ -143,10 +143,15 @@ fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
         .and_then(|x| x.as_i64())
         .unwrap_or(0);
 
-    // Row 1: ctx size (left) + status pill (right), both always rendered.
+    // Row 1: true two-column layout — ctx size in the left column,
+    // status pill right-aligned in the right column so it ends FLUSH at
+    // the card's inner right edge. The pad is computed from the
+    // DISPLAYED widths (leading indent included), so the pill's flush
+    // edge never shifts with the status-text length (IDLE vs DECODING).
     let ctx_label = format!("ctx {}", format::compact_count(n_ctx));
     let pill = format!("{glyph} {}", state.to_uppercase());
-    let pad1 = w.saturating_sub(ctx_label.chars().count() + 2 + pill.chars().count());
+    let ctx_col = ctx_label.chars().count() + 1; // " ctx ..."
+    let pad1 = w.saturating_sub(ctx_col + pill.chars().count());
     // Row 3: used/total tokens (left) + generations (right); "gen 0"
     // placeholder when draft stats are unreported.
     let used_text = format!(
@@ -181,9 +186,9 @@ fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
     };
     let lines = vec![
         Line::from(vec![
-            Span::styled(format!(" {ctx_label} "), Style::new().fg(t.dim)),
+            Span::styled(format!(" {ctx_label}"), Style::new().fg(t.dim)),
             Span::styled(
-                format!("{pill:>pad1$} "),
+                format!("{}{pill}", " ".repeat(pad1)),
                 Style::new().fg(st_color).add_modifier(Modifier::BOLD),
             ),
         ]),

@@ -1846,6 +1846,54 @@ fn slots_grid_wraps_at_eight_slots() {
     );
 }
 
+// --- r9 — SLOTS: alignment/anchoring fixes (owner live re-check) ---
+
+/// r9 fix 1: the status pill renders as a true two-column row — ctx size
+/// left, pill right-aligned FLUSH at the card's inner right edge — and
+/// its flush edge is length-stable: IDLE vs DECODING-length states end
+/// at the same column.
+#[test]
+fn slots_status_pill_flush_right_length_stable() {
+    // Single full-width card at 100 cols: inner content spans cols 1..=98,
+    // so the flush column for row-1 content is 98.
+    let pill_row = |state: &str| {
+        let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+        app.active_instance_mut().conn = ConnState::Live;
+        app.active_instance_mut().slots = Some(json!([
+            { "id": 0, "state": state, "ctx_used": 0.0, "n_ctx": 262144.0 }
+        ]));
+        let rows = buf_rows(&render_slots(100, 16, &app), 100);
+        let row = find_row(&rows, "ctx 262K").expect("row-1 ctx size");
+        rows[row].clone()
+    };
+    let short = pill_row("idle");
+    let long = pill_row("decoding");
+    assert!(
+        short.contains("\u{25cb} IDLE"),
+        "idle pill missing: {short:?}"
+    );
+    assert!(
+        long.contains("\u{25cb} DECODING"),
+        "decoding pill missing: {long:?}"
+    );
+    // Last meaningful column of the row: panel borders sit at cols 0 and
+    // 99, so inner content must end at col 98 (the inner right edge).
+    let flush = |line: &str| {
+        let chars: Vec<char> = line.chars().collect();
+        chars
+            .iter()
+            .rposition(|c| *c != ' ' && *c != '\u{2502}')
+            .expect("row has content")
+    };
+    assert_eq!(flush(&short), 98, "IDLE pill not flush right: {short:?}");
+    assert_eq!(flush(&long), 98, "DECODING pill not flush right: {long:?}");
+    assert_eq!(
+        flush(&short),
+        flush(&long),
+        "pill position must not shift with status-text length"
+    );
+}
+
 // ======================================================================
 // v11 — experts map inverted-ember mosaic.
 // ======================================================================
