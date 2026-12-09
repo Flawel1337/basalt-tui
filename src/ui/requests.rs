@@ -45,21 +45,24 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // 24, ellipsis via truncate_pad); the numeric block is LEFT-ALIGNED at
     // a fixed inner column — 48 with SLOT/ENDPOINT shown, 26 without — and
     // columns append rightward per tier. Missing values render `\u{2013}`.
+    // Tier thresholds account for the chrome inset: the panel zone is the
+    // terminal width minus 2 (1-col padding each side), so 138/118/98 keep
+    // the v8 tiers at 140/120/100-col terminals.
     let (headers, widths): (Vec<&str>, Vec<usize>) = match area.width {
-        w if w >= 140 => (
+        w if w >= 138 => (
             vec![
                 "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
                 "HIT%",
             ],
             vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6, 5],
         ),
-        w if w >= 120 => (
+        w if w >= 118 => (
             vec![
                 "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
             ],
             vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6],
         ),
-        w if w >= 100 => (
+        w if w >= 98 => (
             vec!["TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR"],
             vec![9, 7, 4, 24, 7, 7, 6],
         ),
@@ -72,7 +75,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         .into_iter()
         .map(|r| {
             let mut cells = vec![format::clock(r.time), r.id.clone()];
-            if area.width >= 100 {
+            if area.width >= 98 {
                 cells.push(format::dash_or(r.slot, |s| format!("s{s}")));
                 cells.push(r.path.clone());
             } else {
@@ -83,15 +86,15 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             // Numeric block (left-aligned at the fixed column above).
             cells.push(format::dash_or(r.output_tokens, format::count));
             cells.push(format::dash_or(r.decode_tok_s, |x| format::tok_s(Some(x))));
-            if area.width >= 100 {
+            if area.width >= 98 {
                 cells.push(format::dash_or(r.duration_s, format::duration));
             }
-            if area.width >= 120 {
+            if area.width >= 118 {
                 cells.push(format::dash_or(r.prompt_tokens, format::k_tokens));
                 cells.push(format::dash_or(r.reused, format::k_tokens));
                 cells.push(format::dash_or(r.ttft_s, format::ttft));
             }
-            if area.width >= 140 {
+            if area.width >= 138 {
                 cells.push(format::dash_or(r.hit_rate, format::hit_pct));
             }
             cells

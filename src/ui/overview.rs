@@ -89,7 +89,9 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             )
         }
         None => (
-            "expert data pending...".to_string(),
+            // The chip carries the "EXPERTS" label; keep the pending
+            // value short so it never wraps in the narrowest tile.
+            "pending...".to_string(),
             String::new(),
             String::new(),
         ),
@@ -116,7 +118,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // GPU — °C / W / util% + sparkline; throttle note as the sub-line.
     let (gpu_value, gpu_graph, gpu_sub) = match inst.gpus.first() {
         None => (
-            "GPU data pending...".to_string(),
+            "data pending...".to_string(),
             None,
             String::new(),
         ),
@@ -185,7 +187,9 @@ fn hero_tile(
                 .bg(label_color)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(format!(" {value}"), val.add_modifier(Modifier::BOLD)),
+        // The chip's trailing space separates label from value; no
+        // extra leading space keeps the pair inside narrow tiles.
+        Span::styled(value.to_string(), val.add_modifier(Modifier::BOLD)),
     ])];
     if let Some(g) = graph {
         lines.push(g);

@@ -81,7 +81,11 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         View::Slots => slots::render(app, area, f, t),
         View::Hardware => {
             // Hardware tab: gauge panel above, experts mosaic below.
-            let map_h = (area.height / 4).clamp(6, 10).min((area.height / 2).max(4));
+            // The mosaic floor (7) keeps border + legend + caption + a
+            // 3-row grid; the gauges keep at least half the band.
+            let map_h = (area.height / 3)
+                .clamp(7, 12)
+                .min((area.height / 2).max(4));
             let split =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(map_h)]).split(area);
             hardware::render(app, split[0], f, t, split[0].height);
@@ -208,24 +212,34 @@ fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// Footer keymap: global keys (persist across every tab) + tab-local hints.
+/// Footer keymap: context-sensitive — global keys (persist across every
+/// tab) + tab-local hints. Hints drop in priority order until the row
+/// fits the area; the help overlay (`?`) carries the full list.
 fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let _ = app;
-    let parts: Vec<(&str, &str)> = vec![
+    // Priority order: navigation + quit first, details later.
+    let hints: Vec<(&str, &str)> = vec![
         ("Tab", "instance"),
-        ("u", "model"),
-        ("x", "evict"),
-        ("b", "browser"),
+        ("1-4", "tabs"),
+        ("^C", "quit"),
+        ("/", "filter"),
         ("Space", "freeze"),
         ("r", "refresh"),
+        ("u", "model"),
+        ("x", "evict"),
         ("t", "theme"),
-        ("1-4", "tabs"),
-        ("/", "filter"),
+        ("b", "browser"),
         ("?", "help"),
-        ("^C", "quit"),
     ];
+    const SEP_W: usize = 3; // " \u{00b7} "
+    let mut total = 0usize;
     let mut spans = Vec::new();
-    for (i, (k, v)) in parts.iter().enumerate() {
+    for (i, (k, v)) in hints.iter().enumerate() {
+        let w = k.chars().count() + 1 + v.chars().count();
+        let need = if i == 0 { w } else { total + SEP_W + w };
+        if need > area.width as usize && !spans.is_empty() {
+            break;
+        }
         if i > 0 {
             spans.push(Span::styled(" \u{00b7} ", Style::new().fg(t.dim)));
         }
@@ -234,6 +248,7 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Style::new().fg(t.accent).add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(format!(" {v}"), Style::new().fg(t.dim)));
+        total = need;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
