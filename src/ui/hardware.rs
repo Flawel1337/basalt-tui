@@ -74,17 +74,18 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
     let label = format!("GPU{}", g.index);
     if let (Some(u), Some(l)) = (g.power, g.power_limit) {
         if l > 0.0 {
-            lines.push(widgets::gauge_line(
+            let value = format!(
+                "{}C {:.0}/{:.0}W util {}",
+                g.temp.map(|x| format!("{x:.0}")).unwrap_or("\u{2014}".into()),
+                u,
+                l,
+                g.util.map(|x| format!("{x:.0}%")).unwrap_or("\u{2014}".into()),
+            );
+            lines.push(owned_gauge(
                 &label,
                 u / l,
                 bar_w,
-                &format!(
-                    "{}C {:.0}/{:.0}W util {}",
-                    g.temp.map(|x| format!("{x:.0}")).unwrap_or("\u{2014}".into()),
-                    u,
-                    l,
-                    g.util.map(|x| format!("{x:.0}%")).unwrap_or("\u{2014}".into()),
-                ),
+                &value,
                 Style::new().fg(t.warn),
                 Style::new().fg(t.fg),
             ));
@@ -92,11 +93,12 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
     }
     if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
         if tt > 0.0 {
-            lines.push(widgets::gauge_line(
+            let value = format!("{} / {}", format::size(u), format::size(tt));
+            lines.push(owned_gauge(
                 "VRAM",
                 u / tt,
                 bar_w,
-                &format!("{} / {}", format::size(u), format::size(tt)),
+                &value,
                 Style::new().fg(t.accent2),
                 Style::new().fg(t.fg),
             ));
@@ -121,4 +123,20 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
         )));
     }
     lines
+}
+
+/// Owned-string gauge line (label/value formatted into the line, no borrows).
+fn owned_gauge(
+    label: &str,
+    frac: f64,
+    width: usize,
+    value_text: &str,
+    bar_style: Style,
+    label_style: Style,
+) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{label:<6}"), label_style),
+        Span::styled(widgets::bar_str(frac, width, false), bar_style),
+        Span::styled(format!(" {value_text}"), label_style),
+    ])
 }

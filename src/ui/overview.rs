@@ -30,7 +30,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         "DECODE",
         &format!("{} tok/s", format::tok_s(inst.decode_tps)),
         &app.rings.decode.values(),
-        inst.live_state.as_deref().unwrap_or("\u{2014}"),
+        inst.live_state.as_deref().unwrap_or("\u{2014}").to_string(),
         cols[0],
         f,
         t,
@@ -55,7 +55,7 @@ fn render_metric(
     title: &'static str,
     value: &str,
     series: &[f64],
-    sub: &str,
+    sub: String,
     area: Rect,
     f: &mut Frame,
     t: &Theme,
@@ -70,7 +70,7 @@ fn render_metric(
         Paragraph::new(vec![
             Line::from(Span::styled(value.to_string(), val.add_modifier(Modifier::BOLD))),
             widgets::sparkline_line(series, Style::new().fg(t.spark)),
-            Line::from(Span::styled(sub.to_string(), Style::new().fg(t.dim))),
+            Line::from(Span::styled(sub, Style::new().fg(t.dim))),
         ]),
         inner,
     );

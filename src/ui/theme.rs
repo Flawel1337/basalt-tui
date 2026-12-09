@@ -15,6 +15,8 @@ pub struct Theme {
     pub bad: Color,
     pub panel: Color,
     pub spark: Color,
+    /// v2.1 experts-map "ember edge": looked up from RAM in the last second.
+    pub ember: Color,
 }
 
 pub const THEME_COUNT: usize = 3;
@@ -33,6 +35,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         bad: Color::Rgb(0xf3, 0x8b, 0xa8),
         panel: Color::Rgb(0x58, 0x5f, 0x73),
         spark: Color::Rgb(0x7e, 0xc6, 0x99),
+        ember: Color::Rgb(0xf3, 0x8c, 0x5a),
     },
     // btop multicolor alt: cyan/violet accents on near-black.
     Theme {
@@ -47,6 +50,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         bad: Color::Rgb(0xec, 0x86, 0x86),
         panel: Color::Rgb(0x4c, 0x56, 0x6b),
         spark: Color::Rgb(0x89, 0xd4, 0xeb),
+        ember: Color::Rgb(0xef, 0x8a, 0x62),
     },
     // amber mono: single-hue terminal nostalgia.
     Theme {
@@ -61,6 +65,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         bad: Color::Rgb(0xe0, 0x7b, 0x5a),
         panel: Color::Rgb(0x6b, 0x5a, 0x3c),
         spark: Color::Rgb(0xf0, 0xb4, 0x5e),
+        ember: Color::Rgb(0xe8, 0x83, 0x4a),
     },
 ];
 

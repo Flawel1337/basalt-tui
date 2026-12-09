@@ -91,6 +91,12 @@ fn sample_metrics() -> String {
              "prompt_tokens": 900, "prompt_ms": 500.0}
         ],
         "totals": {"requests": 10, "prompt": 9000, "written": 500, "since": 50},
+        "experts_map": {
+            "total": 8, "window_s": 5.0,
+            "tier": [0, 1, 2, 3, 0, 1, 2, 0],
+            "routed": [12.0, 3.0, 7.0, 1.0, 20.0, 0.5, 4.0, 9.0],
+            "recent": [0.5, 2.0, 1.5, 3.0, 0.2, 4.0, 1.0, 2.5]
+        },
         "hardware": {
             "cpu": 33.0, "ram_used": 1024.0, "ram_total": 2048.0,
             "gpus": [{

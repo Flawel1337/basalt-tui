@@ -125,6 +125,17 @@ pub struct ExpertsInfo {
     pub ram: Option<f64>,
 }
 
+/// v2.1 expert map sampled from `/metrics`: one entry per sampled expert,
+/// indices aligned across the three arrays.
+#[derive(Debug, Clone, Default)]
+pub struct ExpertsMap {
+    pub total: u64,
+    pub window_s: f64,
+    pub tier: Vec<i64>,
+    pub routed: Vec<f64>,
+    pub recent: Vec<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct GpuInfo {
     pub index: i64,
@@ -173,6 +184,7 @@ pub struct Instance {
     pub decode_tps: Option<f64>,
     pub prefill_tps: Option<f64>,
     pub experts: Option<ExpertsInfo>,
+    pub experts_map: Option<ExpertsMap>,
     pub gpus: Vec<GpuInfo>,
     pub cpu_util: Option<f64>,
     pub ram_used: Option<f64>,
@@ -199,6 +211,7 @@ impl Instance {
             decode_tps: None,
             prefill_tps: None,
             experts: None,
+            experts_map: None,
             gpus: Vec::new(),
             cpu_util: None,
             ram_used: None,
@@ -348,6 +361,44 @@ impl App {
             .and_then(|h| h.get("ram_total"))
             .and_then(|c| c.as_f64());
         inst.requests = extract_requests(v);
+        inst.experts_map = v.get("experts_map").map(|m| ExpertsMap {
+            total: m.get("total").and_then(|x| x.as_u64()).unwrap_or(0),
+            window_s: m
+                .get("window_s")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(0.0),
+            tier: m
+                .get("tier")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|x| {
+                            x.as_i64()
+                                .or_else(|| x.as_f64().map(|f| f as i64))
+                                .unwrap_or(0)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            routed: m
+                .get("routed")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|x| x.as_f64().unwrap_or(0.0))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            recent: m
+                .get("recent")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|x| x.as_f64().unwrap_or(0.0))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
         inst.totals = v.get("totals").map(|t| TotalsInfo {
             requests: t.get("requests").and_then(|x| x.as_u64()).unwrap_or(0),
             prompt: t.get("prompt").and_then(|x| x.as_u64()).unwrap_or(0),

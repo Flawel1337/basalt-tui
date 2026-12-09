@@ -1,12 +1,14 @@
-//! Render regression tests for the UI layer.
+//! Render regression tests for the v2 dense single-view dashboard.
 //!
-//! Renders all five views through the real `ui::draw` entry point via a
-//! ratatui TestBuffer, across filtering states and empty/populated data, so
-//! layout-indexing bugs (e.g. conditional chunks indexed unconditionally)
+//! Renders the dashboard through the real `ui::draw` entry point via a
+//! ratatui TestBuffer: with/without the logs panel, with/without the
+//! requests filter, empty and populated data, and the narrow-width paths,
+//! so layout-indexing bugs (e.g. conditional chunks indexed unconditionally)
 //! fail `cargo test` instead of panicking in the field.
 
 use basalt_tui::state::{
-    App, ConnState, ExpertsInfo, GpuInfo, Instance, LogFilter, RequestInfo, TotalsInfo, View,
+    App, ConnState, ExpertsInfo, ExpertsMap, GpuInfo, Instance, LogFilter, RequestInfo,
+    TotalsInfo,
 };
 use basalt_tui::ui;
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -43,6 +45,17 @@ fn populated_app() -> App {
         vram: Some(0.6),
         pcie: Some(0.25),
         ram: Some(0.15),
+    });
+    // v2.1: 640 sampled experts (stride-sampling path in the map panel).
+    let n = 640usize;
+    inst.experts_map = Some(ExpertsMap {
+        total: 640,
+        window_s: 5.0,
+        tier: (0..n).map(|i| (i % 4) as i64).collect(),
+        routed: (0..n).map(|i| (i % 17) as f64).collect(),
+        recent: (0..n)
+            .map(|i| if i % 5 == 0 { 0.5 } else { 3.0 })
+            .collect(),
     });
     inst.gpus = vec![
         GpuInfo {
@@ -130,85 +143,254 @@ fn populated_app() -> App {
     app
 }
 
-/// All five views must render without panicking in both filtering states,
-/// with empty and populated data, at normal terminal size.
+/// Dense dashboard without the logs panel: hero, slots, hardware, requests,
+/// totals all render; no LOGS panel and no log content.
 #[test]
-fn every_view_renders_in_both_filtering_states() {
-    for view in View::ALL {
-        for filtering in [false, true] {
-            for app in [empty_app(), populated_app()] {
-                let mut app = app;
-                app.view = view;
-                app.filtering = filtering;
-                if filtering {
-                    app.filter = "chat".into();
-                }
-                let buf = render(&app, 120, 32);
-                let text = buf_text(&buf);
-                assert!(
-                    !text.trim().is_empty(),
-                    "view {view:?} filtering={filtering} drew nothing"
-                );
-            }
-        }
-    }
-}
-
-/// Narrow terminals take the compact path; every view must survive it too.
-#[test]
-fn every_view_renders_narrow() {
-    for view in View::ALL {
-        for app in [empty_app(), populated_app()] {
-            let mut app = app;
-            app.view = view;
-            let buf = render(&app, 60, 16);
-            assert!(
-                !buf_text(&buf).trim().is_empty(),
-                "view {view:?} drew nothing at narrow width"
-            );
-        }
-    }
-}
-
-/// Requests view specifics: panel title reflects the filtered count, and the
-/// filter prompt appears only while filtering (the original crash site).
-#[test]
-fn requests_view_panel_and_filter_prompt() {
-    // Non-filtering: table panel shown, no filter prompt row.
+fn dashboard_without_logs_panel() {
     let mut app = populated_app();
-    app.view = View::Requests;
-    app.filtering = false;
+    app.logs_open = false;
+    let buf = render(&app, 120, 32);
+    let text = buf_text(&buf);
+    for expected in [
+        "DECODE", "PREFILL", "EXPERTS", "GPU", "SLOTS", "HARDWARE",
+        "EXPERTS MAP", "RECENT REQUESTS", "250.5 tok/s", "1,800 tok/s",
+        "VRAM", "PCIe", "CPU", "RAM", "req-aaa", "42 req",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in dashboard");
+    }
+    assert!(!text.contains("LOGS —"), "LOGS panel title leaked while closed");
+    assert!(
+        !text.contains("model loaded"),
+        "log content leaked while panel closed"
+    );
+}
+
+/// `l` opens the logs panel in place: panel + log lines render, dashboard
+/// rows still render (they compress, not disappear).
+#[test]
+fn dashboard_with_logs_panel() {
+    let mut app = populated_app();
+    app.logs_open = true;
+    let buf = render(&app, 120, 32);
+    let text = buf_text(&buf);
+    assert!(text.contains("LOGS —"), "LOGS panel title missing");
+    for expected in ["model loaded", "cache evicted", "request failed"] {
+        assert!(text.contains(expected), "log line {expected:?} missing");
+    }
+    // Dashboard content still present with the panel open.
+    for expected in ["DECODE", "SLOTS", "HARDWARE", "RECENT REQUESTS"] {
+        assert!(
+            text.contains(expected),
+            "{expected:?} missing with logs panel open"
+        );
+    }
+}
+
+/// Logs panel honors the warnings-only filter (`w` toggle state).
+#[test]
+fn dashboard_logs_warnings_filter() {
+    let mut app = populated_app();
+    app.logs_open = true;
+    app.log_filter = LogFilter::Warnings;
     let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("Requests — 2 shown"), "panel title missing");
-    assert!(text.contains("req-aaa") && text.contains("req-bbb"));
-    assert!(!text.contains("chat_"), "filter prompt leaked while not filtering");
+    assert!(text.contains("warnings-only"), "mode label missing");
+    assert!(text.contains("cache evicted") && text.contains("request failed"));
+    assert!(
+        !text.contains("model loaded"),
+        "info line shown under warnings filter"
+    );
+}
 
-    // Filtering with a match: filtered count and prompt row.
+/// Filter active: prompt row + filtered count + only matching rows.
+#[test]
+fn dashboard_with_filter() {
     let mut app = populated_app();
-    app.view = View::Requests;
     app.filtering = true;
     app.filter = "chat".into();
     let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("Requests — 1 shown"), "filtered count wrong");
     assert!(text.contains("chat_"), "filter prompt row missing");
+    assert!(text.contains("RECENT REQUESTS — 1 shown"), "filtered count wrong");
     assert!(text.contains("req-aaa"), "matching request row missing");
     assert!(!text.contains("req-bbb"), "non-matching request row leaked");
-
-    // Empty data still renders the panel.
-    let mut app = empty_app();
-    app.view = View::Requests;
-    app.filtering = false;
-    let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("Requests — 0 shown"), "empty-state title missing");
 }
 
-/// Logs view specifics: warnings-only filter hides info lines.
+/// No filter: table panel shown, no filter prompt row leaked.
 #[test]
-fn logs_view_respects_log_filter() {
+fn dashboard_without_filter() {
     let mut app = populated_app();
-    app.view = View::Logs;
-    app.log_filter = LogFilter::Warnings;
+    app.filtering = false;
     let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("cache evicted") && text.contains("request failed"));
-    assert!(!text.contains("model loaded"), "info line shown under warnings filter");
+    assert!(
+        text.contains("RECENT REQUESTS — 2 shown"),
+        "panel title missing"
+    );
+    assert!(text.contains("req-aaa") && text.contains("req-bbb"));
+    assert!(
+        !text.contains("chat_"),
+        "filter prompt leaked while not filtering"
+    );
+}
+
+/// Empty data: dashboard still draws (pending placeholders, no panic).
+#[test]
+fn dashboard_empty_data() {
+    let mut app = empty_app();
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(
+        !text.trim().is_empty(),
+        "empty dashboard drew nothing"
+    );
+    for expected in ["empty", "DECODE", "PREFILL", "RECENT REQUESTS — 0 shown"] {
+        assert!(text.contains(expected), "missing {expected:?} for empty data");
+    }
+    assert!(
+        text.contains("Waiting for /slots data..."),
+        "slots pending placeholder missing"
+    );
+    assert!(
+        text.contains("expert data pending..."),
+        "experts pending placeholder missing"
+    );
+    assert!(
+        text.contains("totals pending..."),
+        "totals pending placeholder missing"
+    );
+    assert!(
+        text.contains("EXPERTS MAP"),
+        "experts map panel missing for empty data"
+    );
+}
+
+/// Empty data with the logs panel open also renders cleanly.
+#[test]
+fn dashboard_empty_data_with_logs() {
+    let mut app = empty_app();
+    app.logs_open = true;
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("LOGS —"), "LOGS panel missing for empty data");
+    assert!(
+        text.contains("No log lines (waiting for /api/logs...)"),
+        "logs pending placeholder missing"
+    );
+}
+
+/// Mid width (80..=99): SLOTS stacks above HARDWARE; both still render.
+#[test]
+fn dashboard_mid_width_stacks_slots_hardware() {
+    let mut app = populated_app();
+    let text = buf_text(&render(&app, 90, 30));
+    assert!(text.contains("SLOTS"), "SLOTS panel missing at 90 cols");
+    assert!(
+        text.contains("HARDWARE"),
+        "HARDWARE panel missing at 90 cols"
+    );
+    assert!(text.contains("RECENT REQUESTS"), "requests missing at 90 cols");
+}
+
+/// Narrow (<80 cols): compact single-column fallback.
+#[test]
+fn dashboard_narrow_compact_fallback() {
+    for app in [empty_app(), populated_app()] {
+        let mut app = app;
+        let text = buf_text(&render(&app, 60, 16));
+        assert!(
+            !text.trim().is_empty(),
+            "compact fallback drew nothing"
+        );
+        assert!(
+            text.contains("q quit"),
+            "compact keymap hint missing"
+        );
+    }
+    // Populated compact shows the hero metrics in single column.
+    let mut app = populated_app();
+    let text = buf_text(&render(&app, 60, 16));
+    assert!(
+        text.contains("DECODE 250.5 tok/s"),
+        "compact decode line missing"
+    );
+    assert!(text.contains("GPU0"), "compact gpu line missing");
+}
+
+/// Multi-instance header dots + help overlay render without panicking.
+#[test]
+fn dashboard_multi_instance_and_help() {
+    let mut app = App::new(vec![
+        Instance::new("desktop", "http://desktop.invalid"),
+        Instance::new("laptop", "http://laptop.invalid"),
+    ]);
+    app.apply_metrics(
+        0,
+        &serde_json::json!({"engine": {"model": "M1"}, "totals": {"requests": 1, "prompt": 2, "written": 3, "since": 4}}),
+    );
+    app.cycle_instance(1);
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("desktop") && text.contains("laptop"), "instance dots missing");
+    assert!(text.contains("laptop"), "active instance name missing");
+
+    app.help = true;
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("basalt-tui keys"), "help overlay missing");
+    assert!(text.contains("toggle the logs panel"), "help keymap outdated");
+}
+
+/// v2.1: grid renders with stride-sampling caption at full width
+/// (2 rows at 120 cols -> 236 cells -> stride 3 -> "214 of 640 shown").
+#[test]
+fn experts_map_grid_and_stride_caption() {
+    let mut app = populated_app();
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("EXPERTS MAP"), "map panel title missing");
+    assert!(
+        text.contains("214 of 640 shown"),
+        "stride caption wrong: {:?}",
+        text.lines().find(|l| l.contains("shown"))
+    );
+    // Legend encodes the tier symbols.
+    for expected in ["\u{2588} VRAM", "\u{2593} peer", "\u{2592} RAM", "\u{2591} SSD"] {
+        assert!(text.contains(expected), "legend {expected:?} missing");
+    }
+    // The grid itself drew tier symbols far beyond the single legend marks.
+    let blocks = text.matches('\u{2588}').count();
+    assert!(blocks > 20, "grid did not render (only {blocks} block marks)");
+}
+
+/// v2.1: grid rows adapt to width — 3 rows at >=130 cols, 2 at 100..=129,
+/// 1 when narrow or logs open — each with its stride-sampled caption.
+#[test]
+fn experts_map_rows_adapt_to_width() {
+    // 140 cols -> rows_for = 3: cells 138*3=414, stride 2 -> 320 of 640.
+    let text = buf_text(&render(&populated_app(), 140, 32));
+    assert!(
+        text.contains("320 of 640 shown"),
+        "3-row stride caption wrong"
+    );
+    // 120 cols -> rows_for = 2: cells 118*2=236, stride 3 -> 214 of 640.
+    let text = buf_text(&render(&populated_app(), 120, 32));
+    assert!(text.contains("214 of 640 shown"), "2-row stride caption wrong");
+    // 90 cols -> rows_for = 1 (stacked layout): cells 88, stride 8 -> 80.
+    let text = buf_text(&render(&populated_app(), 90, 30));
+    assert!(text.contains("80 of 640 shown"), "narrow stride caption wrong");
+    // Logs open at 120 cols -> rows_for = 1: cells 118, stride 6 -> 107.
+    let mut app = populated_app();
+    app.logs_open = true;
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(
+        text.contains("107 of 640 shown"),
+        "logs-open stride caption wrong"
+    );
+}
+
+/// v2.1: empty experts_map renders a caption-only panel without panicking.
+#[test]
+fn experts_map_empty_caption_only() {
+    let app = empty_app(); // no experts_map at all
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("EXPERTS MAP"), "map panel missing");
+    assert!(
+        text.contains("no sampled experts yet..."),
+        "empty placeholder missing"
+    );
+    assert!(text.contains("0 of 0 shown"), "empty count caption missing");
+    assert!(text.contains("\u{2588} VRAM"), "empty legend missing");
 }

@@ -6,6 +6,7 @@
 //! Responsive: >=100 cols side-by-side slots/hardware; <100 cols stacked;
 //! <80 cols the compact single-column fallback.
 
+pub mod experts_map;
 pub mod hardware;
 pub mod logs;
 pub mod overview;
@@ -51,11 +52,14 @@ pub fn draw(app: &App, f: &mut Frame) {
 
     // Logs panel height when open: a quarter of the screen, clamped.
     let logs_h = (root.height / 4).clamp(5, 12);
+    let map_rows = experts_map::rows_for(app.logs_open, root.width);
     let mut constraints = vec![
         Constraint::Length(1), // header
         Constraint::Length(5), // hero strip
         Constraint::Min(6),    // SLOTS | HARDWARE
-        Constraint::Min(4),    // RECENT REQUESTS
+        // EXPERTS MAP: grid rows + caption + legend + border.
+        Constraint::Length(map_rows as u16 + 4),
+        Constraint::Min(4), // RECENT REQUESTS
     ];
     if app.logs_open {
         constraints.push(Constraint::Length(logs_h));
@@ -67,8 +71,9 @@ pub fn draw(app: &App, f: &mut Frame) {
     header(app, chunks[0], f, t);
     overview::render_hero(app, chunks[1], f, t);
     render_slots_hardware(app, chunks[2], f, t);
-    requests::render(app, chunks[3], f, t);
-    let mut i = 4;
+    experts_map::render(app, chunks[3], f, t);
+    requests::render(app, chunks[4], f, t);
+    let mut i = 5;
     if app.logs_open {
         logs::render(app, chunks[i], f, t);
         i += 1;
@@ -295,7 +300,7 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 crate::format::tok_s(inst.prefill_tps)
             ),
             Style::new().fg(t.fg),
-        ))),
+        )),
     ];
     if let Some(g) = inst.gpus.first() {
         lines.push(Line::from(Span::styled(

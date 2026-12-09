@@ -42,7 +42,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         let ctx_used = slot.get("ctx_used").and_then(|x| x.as_f64()).unwrap_or(0.0);
         let n_ctx = slot.get("n_ctx").and_then(|x| x.as_f64()).unwrap_or(0.0);
         let frac = if n_ctx > 0.0 { ctx_used / n_ctx } else { 0.0 };
-        let mut spans = vec![
+        let spans = vec![
             Span::styled(
                 format!("s{id:<2}"),
                 Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
