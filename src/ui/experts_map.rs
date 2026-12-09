@@ -115,6 +115,21 @@ fn shade(base: (u8, u8, u8), level: usize) -> Color {
     )
 }
 
+/// v14: per-channel tint blend — `tint = base + (accent − base) × amount`
+/// (rounded per channel); non-Rgb colors fall back to their gray
+/// equivalent. Used for the warm-tint hot-tile background so every
+/// palette derives its tint from the existing `ember` + `bg` fields.
+pub fn tint_of(base: Color, accent: Color, amount: f64) -> Color {
+    let gray = |c: Color| match c {
+        Color::Rgb(r, g, b) => (r, g, b),
+        _ => (0x80, 0x80, 0x80),
+    };
+    let (b0, b1, b2) = gray(base);
+    let (a0, a1, a2) = gray(accent);
+    let mix = |b: u8, a: u8| ((b as f64 + (a as f64 - b as f64) * amount).round() as u8);
+    Color::Rgb(mix(b0, a0), mix(b1, a1), mix(b2, a2))
+}
+
 /// v13: dot-marker legend — `• <name>` per tier (dot in the dim tier
 /// hue, name in text); the shared legend encoding used by the inline
 /// strip (wide) and the caption fold (narrow). No block glyphs.

@@ -1570,3 +1570,27 @@ fn experts_map_glyph_size_rows() {
     assert_eq!(map_grid_rows(6, 118), 3, "short panel floors at 3 rows");
     assert_eq!(map_grid_rows(40, 118), 8, "very tall panel caps at 8 rows");
 }
+
+/// v14 task 1: per-channel tint blend — tint = base + (accent - base) * amount.
+#[test]
+fn experts_map_tint_of_blend() {
+    use ratatui::style::Color;
+    use basalt_tui::ui::experts_map::tint_of;
+    // 30% toward accent, per channel rounded.
+    let tint = tint_of(Color::Rgb(0, 0, 0), Color::Rgb(100, 200, 50), 0.30);
+    assert_eq!(tint, Color::Rgb(30, 60, 15));
+    // amount 0.0 == base; amount 1.0 == accent.
+    assert_eq!(
+        tint_of(Color::Rgb(10, 20, 30), Color::Rgb(200, 100, 50), 0.0),
+        Color::Rgb(10, 20, 30)
+    );
+    assert_eq!(
+        tint_of(Color::Rgb(10, 20, 30), Color::Rgb(200, 100, 50), 1.0),
+        Color::Rgb(200, 100, 50)
+    );
+    // Rounding: 0.5 rounds up per channel.
+    assert_eq!(
+        tint_of(Color::Rgb(0, 0, 0), Color::Rgb(1, 1, 1), 0.5),
+        Color::Rgb(1, 1, 1) // 0.5 -> 1 (round half away handled by .round())
+    );
+}
