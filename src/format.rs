@@ -112,29 +112,31 @@ pub fn clock(ts: f64) -> String {
     )
 }
 
-/// v4 hardware value formatters — one set reused by every view that shows
+/// v7 hardware value formatters — one set reused by every view that shows
 /// hardware numbers (hardware panel, hero GPU tile, compact fallback).
+/// Tight units: no space between value and unit (`44°C`, `26 / 360W`,
+/// `14.8 / 15.9GiB`).
 
-/// Temperature as btop does it: `44 °C` (space + degree sign). `None` -> em dash.
+/// Temperature: `44°C` (tight degree sign). `None` -> em dash.
 pub fn temp(v: Option<f64>) -> String {
     match v {
-        Some(x) if x.is_finite() => format!("{:.0} \u{b0}C", x),
+        Some(x) if x.is_finite() => format!("{:.0}\u{b0}C", x),
         _ => "\u{2014}".into(),
     }
 }
 
-/// Power against its limit: `35 / 360 W`; no limit -> `35 W`; `None` -> em dash.
+/// Power against its limit: `26 / 360W`; no limit -> `26W`; `None` -> em dash.
 pub fn power(used: Option<f64>, limit: Option<f64>) -> String {
     match (used, limit) {
         (Some(u), Some(l)) if u.is_finite() && l.is_finite() && l > 0.0 => {
-            format!("{:.0} / {:.0} W", u, l)
+            format!("{:.0} / {:.0}W", u, l)
         }
-        (Some(u), _) if u.is_finite() => format!("{:.0} W", u),
+        (Some(u), _) if u.is_finite() => format!("{:.0}W", u),
         _ => "\u{2014}".into(),
     }
 }
 
-/// Memory pair in one shared unit: `14.8 / 15.9 GiB`. The unit is chosen
+/// Memory pair in one shared unit: `14.8 / 15.9GiB`. The unit is chosen
 /// from the total so both sides read in the same scale; `None`-ish totals
 /// fall back to em dash.
 pub fn mem(used: Option<f64>, total: Option<f64>) -> String {
@@ -149,7 +151,7 @@ pub fn mem(used: Option<f64>, total: Option<f64>) -> String {
                 idx += 1;
             }
             let factor = 1024f64.powi(idx as i32);
-            format!("{:.1} / {:.1} {}", u / factor, v, units[idx])
+            format!("{:.1} / {:.1}{}", u / factor, v, units[idx])
         }
         _ => "\u{2014}".into(),
     }
@@ -230,29 +232,39 @@ mod tests {
         assert_eq!(clock(0.0), "\u{2014}");
     }
 
+    /// v7: tight units — no space between value and unit.
+    #[test]
+    fn units_are_tight() {
+        assert_eq!(temp(Some(44.0)), "44\u{b0}C");
+        assert_eq!(power(Some(26.0), Some(360.0)), "26 / 360W");
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(mem(Some(14.8 * gib), Some(15.9 * gib)), "14.8 / 15.9GiB");
+        assert_eq!(percent(2.4), "2%");
+    }
+
     #[test]
     fn temp_space_degree_formatting() {
-        assert_eq!(temp(Some(46.0)), "46 \u{b0}C");
-        assert_eq!(temp(Some(43.7)), "44 \u{b0}C");
+        assert_eq!(temp(Some(46.0)), "46\u{b0}C");
+        assert_eq!(temp(Some(43.7)), "44\u{b0}C");
         assert_eq!(temp(None), "\u{2014}");
         assert_eq!(temp(Some(f64::NAN)), "\u{2014}");
     }
 
     #[test]
     fn power_watt_formatting() {
-        assert_eq!(power(Some(35.0), Some(360.0)), "35 / 360 W");
-        assert_eq!(power(Some(120.4), None), "120 W");
+        assert_eq!(power(Some(35.0), Some(360.0)), "35 / 360W");
+        assert_eq!(power(Some(120.4), None), "120W");
         assert_eq!(power(None, Some(360.0)), "\u{2014}");
-        assert_eq!(power(Some(0.0), Some(0.0)), "0 W");
+        assert_eq!(power(Some(0.0), Some(0.0)), "0W");
     }
 
     #[test]
     fn mem_pair_shared_unit() {
         let gib = 1024.0 * 1024.0 * 1024.0;
-        assert_eq!(mem(Some(14.8 * gib), Some(15.9 * gib)), "14.8 / 15.9 GiB");
-        assert_eq!(mem(Some(34.4 * gib), Some(62.7 * gib)), "34.4 / 62.7 GiB");
+        assert_eq!(mem(Some(14.8 * gib), Some(15.9 * gib)), "14.8 / 15.9GiB");
+        assert_eq!(mem(Some(34.4 * gib), Some(62.7 * gib)), "34.4 / 62.7GiB");
         // Unit chosen from the total; both sides scaled into it.
-        assert_eq!(mem(Some(512.0 * 1024.0 * 1024.0), Some(1024.0 * 1024.0 * 1024.0)), "0.5 / 1.0 GiB");
+        assert_eq!(mem(Some(512.0 * 1024.0 * 1024.0), Some(1024.0 * 1024.0 * 1024.0)), "0.5 / 1.0GiB");
         assert_eq!(mem(None, Some(16.0 * gib)), "\u{2014}");
         assert_eq!(mem(Some(1.0), Some(0.0)), "\u{2014}");
     }
