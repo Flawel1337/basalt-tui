@@ -60,10 +60,11 @@ impl<T: Clone> Ring<T> {
     }
 }
 
-/// Dashboard views (mirror the web dashboard tabs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Dashboard views (mirror the web dashboard tabs). The four drill-down
+/// tabs; the always-on overview is the pinned hero strip, not a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
-    Overview,
+    #[default]
     Requests,
     Slots,
     Hardware,
@@ -71,22 +72,30 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 5] = [
-        View::Overview,
-        View::Requests,
-        View::Slots,
-        View::Hardware,
-        View::Logs,
-    ];
+    pub const ALL: [View; 4] = [View::Requests, View::Slots, View::Hardware, View::Logs];
 
     pub fn label(self) -> &'static str {
         match self {
-            View::Overview => "Overview",
             View::Requests => "Requests",
             View::Slots => "Slots",
             View::Hardware => "Hardware",
             View::Logs => "Logs",
         }
+    }
+
+    /// Position of the view in [`View::ALL`] (tab order).
+    pub fn index(self) -> usize {
+        View::ALL.iter().position(|v| *v == self).unwrap_or(0)
+    }
+
+    /// Next tab, wrapping around.
+    pub fn next(self) -> View {
+        View::ALL[(self.index() + 1) % View::ALL.len()]
+    }
+
+    /// Previous tab, wrapping around.
+    pub fn prev(self) -> View {
+        View::ALL[(self.index() + View::ALL.len() - 1) % View::ALL.len()]
     }
 }
 
@@ -306,8 +315,6 @@ pub struct App {
     /// True while the filter input is being edited.
     pub filtering: bool,
     pub log_filter: LogFilter,
-    /// v2: the in-place LOGS panel is visible (toggled with `l`).
-    pub logs_open: bool,
     /// Set whenever the screen should be redrawn.
     pub dirty: bool,
 }
@@ -317,7 +324,7 @@ impl App {
         Self {
             instances,
             active: 0,
-            view: View::Overview,
+            view: View::Requests,
             frozen: false,
             theme_idx: 0,
             map_glyphs: Default::default(),
@@ -327,7 +334,6 @@ impl App {
             filter: String::new(),
             filtering: false,
             log_filter: LogFilter::All,
-            logs_open: false,
             dirty: true,
         }
     }

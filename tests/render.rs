@@ -8,6 +8,7 @@
 
 use basalt_tui::state::{
     App, ConnState, ExpertsInfo, ExpertsMap, GpuInfo, Instance, LogFilter, RequestInfo, TotalsInfo,
+    View,
 };
 use basalt_tui::ui;
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -150,12 +151,29 @@ fn populated_app() -> App {
     app
 }
 
+/// Task 1: the View enum is four drill-down tabs defaulting to Requests,
+/// with wrap-around next/prev navigation and non-empty labels.
+#[test]
+fn view_is_four_drilldowns_defaulting_to_requests() {
+    assert_eq!(
+        View::ALL,
+        [View::Requests, View::Slots, View::Hardware, View::Logs]
+    );
+    assert_eq!(View::default(), View::Requests);
+    assert_eq!(View::Requests.next(), View::Slots);
+    assert_eq!(View::Logs.next(), View::Requests); // wraps
+    assert_eq!(View::Requests.prev(), View::Logs); // wraps back
+    for v in View::ALL {
+        assert!(!v.label().is_empty());
+    }
+}
+
 /// Dense dashboard without the logs panel: hero, slots, hardware, requests,
 /// totals all render; no LOGS panel and no log content.
 #[test]
 fn dashboard_without_logs_panel() {
     let mut app = populated_app();
-    app.logs_open = false;
+    app.view = View::Requests;
     let buf = render(&app, 120, 32);
     let text = buf_text(&buf);
     for expected in [
@@ -193,7 +211,7 @@ fn dashboard_without_logs_panel() {
 #[test]
 fn dashboard_with_logs_panel() {
     let mut app = populated_app();
-    app.logs_open = true;
+    app.view = View::Logs;
     let buf = render(&app, 120, 32);
     let text = buf_text(&buf);
     assert!(text.contains("LOGS —"), "LOGS panel title missing");
@@ -213,7 +231,7 @@ fn dashboard_with_logs_panel() {
 #[test]
 fn dashboard_logs_warnings_filter() {
     let mut app = populated_app();
-    app.logs_open = true;
+    app.view = View::Logs;
     app.log_filter = LogFilter::Warnings;
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("warnings-only"), "mode label missing");
@@ -291,7 +309,7 @@ fn dashboard_empty_data() {
 #[test]
 fn dashboard_empty_data_with_logs() {
     let mut app = empty_app();
-    app.logs_open = true;
+    app.view = View::Logs;
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("LOGS —"), "LOGS panel missing for empty data");
     assert!(
@@ -1066,7 +1084,7 @@ fn v6_tall_terminal_shows_all_12_requests() {
 #[test]
 fn v6_requests_fill_with_logs_open_34_rows() {
     let mut app = twelve_requests_app();
-    app.logs_open = true;
+    app.view = View::Logs;
     let buf = render(&app, 120, 34);
     let text = buf_text(&buf);
     assert!(text.contains("LOGS —"), "LOGS panel missing");

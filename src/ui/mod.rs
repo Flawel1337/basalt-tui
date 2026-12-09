@@ -25,7 +25,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph},
 };
 
-use crate::state::{App, ConnState};
+use crate::state::{App, ConnState, View};
 
 /// Inner rect of a bordered panel (1-column inset).
 pub fn inner(area: Rect) -> Rect {
@@ -61,7 +61,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     // Logs panel height when open: a quarter of the screen, clamped; at
     // tight heights (<=35 rows) a fifth keeps room for the hardware
     // section's merged rows.
-    let logs_h = if app.logs_open {
+    let logs_h = if app.view == View::Logs {
         if root.height <= 35 {
             (root.height / 5).clamp(5, 12)
         } else {
@@ -164,7 +164,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     requests::render(app, chunks[4], f, t);
     // The logs chunk always exists (Length(logs_h), 0 when closed), so the
     // totals/footer indices never shift with the `l` toggle.
-    if app.logs_open {
+    if app.view == View::Logs {
         logs::render(app, chunks[5], f, t);
     }
     totals(app, chunks[6], f, t);

@@ -339,15 +339,11 @@ async fn run(
                             app.help = !app.help;
                             app.dirty = true;
                         }
-                        KeyCode::Char('l') => {
-                            app.logs_open = !app.logs_open;
-                            app.dirty = true;
-                        }
                         KeyCode::Char('/') => {
                             app.filtering = true;
                             app.dirty = true;
                         }
-                        KeyCode::Char('w') if app.logs_open => {
+                        KeyCode::Char('w') if app.view == basalt_tui::state::View::Logs => {
                             app.log_filter = match app.log_filter {
                                 basalt_tui::state::LogFilter::All => {
                                     basalt_tui::state::LogFilter::Warnings
