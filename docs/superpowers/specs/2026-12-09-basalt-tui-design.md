@@ -603,3 +603,13 @@ EXPERTS MAP
 640 of 10240 experts sampled · 6×138 grid · [⬢] = hot (<1s, top decile)
 ([⬢] = warm-tint bg + full-ember glyph; · = dim tier-hue glyphs on dark bg)
 ```
+
+### v14.1 — Ctrl+C quit (2026-12-09)
+
+Ctrl+C (crossterm delivers `Char('c')` + CONTROL modifier) now exits the app
+from both normal and `/`-filtering mode; `q` still quits. Plain `c` stays a
+no-op in normal mode and types into the filter as before. The help panel
+(`q / ^C`) and compact hint (`q/^C`) advertise the alternate quit key; the
+wide footer shows `^C quit` (120-col budget kept sane). Event loop is
+unchanged otherwise — no test restructure; the compact-hint render assertion
+is updated to the new string.

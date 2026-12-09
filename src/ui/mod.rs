@@ -282,7 +282,7 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ("l", "logs"),
         ("/", "filter"),
         ("?", "help"),
-        ("q", "quit"),
+        ("^C", "quit"),
     ];
     let mut spans = Vec::new();
     for (i, (k, v)) in parts.iter().enumerate() {
@@ -322,7 +322,7 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ("r", "force refresh"),
         ("t", "cycle theme"),
         ("?", "toggle this help"),
-        ("q", "quit"),
+        ("q / ^C", "quit"),
     ];
     let mut lines: Vec<Line> = vec![Line::from(Span::styled(
         " basalt-tui keys ",
@@ -413,7 +413,7 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         )));
     }
     lines.push(Line::from(Span::styled(
-        "q quit · Tab instance · l logs · / filter · ? help",
+        "q/^C quit · Tab instance · l logs · / filter · ? help",
         Style::new().fg(t.dim),
     )));
     f.render_widget(

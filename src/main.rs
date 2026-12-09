@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use basalt_tui::api::BasaltClient;
 use basalt_tui::config;
 use basalt_tui::state::{App, Instance, PollMsg};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -268,6 +268,9 @@ async fn run(
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
                     if app.filtering {
                         match key.code {
+                            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                break Ok(());
+                            }
                             KeyCode::Char(c) => {
                                 app.filter.push(c);
                                 app.dirty = true;
@@ -286,6 +289,9 @@ async fn run(
                     }
                     match key.code {
                         KeyCode::Char('q') => break Ok(()),
+                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            break Ok(())
+                        }
                         KeyCode::Tab => {
                             app.cycle_instance(1);
                             let _ = active_tx.send(app.active);

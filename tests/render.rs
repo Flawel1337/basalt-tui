@@ -308,7 +308,7 @@ fn dashboard_narrow_compact_fallback() {
             "compact fallback drew nothing"
         );
         assert!(
-            text.contains("q quit"),
+            text.contains("q/^C quit"),
             "compact keymap hint missing"
         );
     }
