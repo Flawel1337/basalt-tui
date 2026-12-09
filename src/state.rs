@@ -441,6 +441,7 @@ impl App {
             });
         }
         self.rings.push_metrics(inst);
+        self.retire_transient_status(idx);
     }
 
     pub fn apply_slots(&mut self, idx: usize, v: &Value) {
@@ -472,6 +473,7 @@ impl App {
                 });
             }
         }
+        self.retire_transient_status(idx);
     }
 
     pub fn apply_logs(&mut self, idx: usize, v: &Value) {
@@ -480,6 +482,7 @@ impl App {
         };
         inst.conn = ConnState::Live;
         inst.logs = Some(v.clone());
+        self.retire_transient_status(idx);
     }
 
     pub fn apply_health(&mut self, idx: usize, v: &Value) {
@@ -489,6 +492,18 @@ impl App {
         inst.conn = ConnState::Live;
         inst.detail = None;
         inst.loaded = v.get("loaded").and_then(|x| x.as_bool());
+        self.retire_transient_status(idx);
+    }
+
+    /// v7.1: retire transient status labels ("Refreshing...", "Evicting
+    /// conversation cache...", "Opened <url> in browser") once a successful
+    /// poll for the active instance lands. Error statuses retire on the next
+    /// success too. Refresh/keymap/rendering behaviour is unchanged.
+    fn retire_transient_status(&mut self, idx: usize) {
+        if idx == self.active {
+            self.status = None;
+            self.dirty = true;
+        }
     }
 
     pub fn mark_failed(&mut self, idx: usize, err: &str) {

@@ -88,3 +88,39 @@ async fn offline_client_never_panics() {
     let err = client.unload().await.unwrap_err();
     assert!(matches!(err, ApiError::Network(_)));
 }
+
+#[tokio::test]
+async fn transient_status_cleared_after_successful_metrics() {
+    let srv = common::MockServer::start();
+    let client = BasaltClient::new(&srv.url, None).unwrap();
+    let m = client.metrics().await.unwrap();
+    let mut app = App::new(vec![
+        Instance::new("mock", srv.url.clone()),
+        Instance::new("mock2", srv.url.clone()),
+    ]);
+    // Pressing `r` sets the transient status in the event loop.
+    app.status = Some("Refreshing...".into());
+    app.dirty = true;
+    // A poll for a NON-active instance must not retire the label.
+    app.apply_metrics(1, &m);
+    assert_eq!(app.status.as_deref(), Some("Refreshing..."));
+    // A successful Metrics poll for the ACTIVE instance clears it.
+    app.apply_metrics(0, &m);
+    assert_eq!(app.status, None);
+    assert!(app.dirty);
+}
+
+#[tokio::test]
+async fn transient_status_cleared_after_evict_poll() {
+    let srv = common::MockServer::start();
+    let client = BasaltClient::new(&srv.url, None).unwrap();
+    let h = client.health().await.unwrap();
+    let mut app = App::new(vec![Instance::new("mock", srv.url.clone())]);
+    // Pressing `x` (evict) sets the transient status in the event loop.
+    app.status = Some("Evicting conversation cache...".into());
+    app.dirty = true;
+    // The next successful poll for the active instance retires the label.
+    app.apply_health(0, &h);
+    assert_eq!(app.status, None);
+    assert!(app.dirty);
+}
