@@ -28,7 +28,7 @@ impl Default for Config {
         Config {
             instances: vec![InstanceConfig {
                 name: "desktop".into(),
-                url: "http://127.0.0.1:8081".into(),
+                url: "http://127.0.0.1:8080".into(),
                 key: Some("file:~/.config/basalt/api-key".into()),
             }],
             map_glyphs: Default::default(),

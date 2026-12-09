@@ -1,8 +1,10 @@
 [package]
 name = "basalt-tui"
-version = "0.1.0"
+version = "0.14.0"
 edition = "2024"
 description = "Terminal dashboard for Basalt inference servers"
+license = "MIT"
+repository = "https://github.com/Flawel1337/basalt-tui"
 
 [lib]
 name = "basalt_tui"
