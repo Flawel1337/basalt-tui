@@ -530,6 +530,210 @@ fn dashboard_logs_warnings_filter() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// r12 — LOGS tab: bordered panels + mockup column alignment.
+// ---------------------------------------------------------------------------
+
+/// Symbols of one buffer row (x = 0..width), for column-level asserts.
+fn row_at(buf: &Buffer, y: u16, width: u16) -> String {
+    (0..width).map(|x| buf[(x, y)].symbol()).collect()
+}
+
+/// r12: the stream and the status bar are bordered panels — the mockup
+/// `.loglist` / `.logbar` framing (1px border around the content), not a
+/// bare paragraph.
+#[test]
+fn dashboard_logs_tab_has_bordered_panels() {
+    let mut app = populated_app();
+    app.view = View::Logs;
+    let buf = render(&mut app, 120, 32);
+    let rows = buf_rows(&buf, 120);
+    // Top + bottom border rows of both framed panels.
+    assert!(
+        rows.iter().any(|r| r.contains('┌')),
+        "panel top borders missing (┌)"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains('└')),
+        "panel bottom borders missing (└)"
+    );
+    // Vertical border runs down both panels (logbar + stream).
+    let vbars = rows.iter().map(|r| r.matches('│').count()).sum::<usize>();
+    assert!(vbars >= 10, "expected framed panels, got {vbars} │ cells");
+    // The stream content sits inside the frame — the content band
+    // insets by 1 via inner(), so the panel borders flank the row at
+    // x=1 (left) and x=118 (right).
+    let y = find_row(&rows, "model loaded").expect("log line missing");
+    let row = row_at(&buf, y as u16, 120);
+    assert_eq!(
+        row.chars().nth(1),
+        Some('│'),
+        "stream row missing the panel's left border: {row}"
+    );
+    assert_eq!(
+        row.chars().nth_back(1),
+        Some('│'),
+        "stream row missing the panel's right border: {row}"
+    );
+}
+
+/// r12: columns per the mockup `.logline` — fixed 8-col dim timestamp |
+/// fixed severity field with severity colours | message filling the rest
+/// (src folded in as a dim prefix).
+#[test]
+fn dashboard_logs_tab_column_alignment() {
+    let mut app = populated_app();
+    app.view = View::Logs;
+    let buf = render(&mut app, 120, 32);
+    let t = ui::theme::theme(0);
+    let rows = buf_rows(&buf, 120);
+    // Content band insets by 1 (inner()), then border + 1-col inner
+    // padding: ts at x=3..11 (+1-col gap), sev at x=12..18, msg from
+    // x=18.
+    for (msg, sev, sev_color, src) in [
+        ("model loaded", "INFO", t.accent2, "engine"),
+        ("cache evicted", "WARN", t.warn, "engine"),
+        ("request failed", "ERROR", t.bad, "api"),
+    ] {
+        let y = find_row(&rows, msg).unwrap_or_else(|| panic!("log row {msg:?} missing")) as u16;
+        let row = row_at(&buf, y, 120);
+        // Fixed ts column: HH:MM:SS clock, dimmer tier.
+        let ts: String = row.chars().take(11).skip(3).collect();
+        assert!(
+            ts.len() == 8 && ts.chars().all(|c| c.is_ascii_digit() || c == ':'),
+            "ts column not a fixed clock field: {ts:?}"
+        );
+        for x in 3..11 {
+            let cell = &buf[(x, y)];
+            assert_eq!(cell.fg, t.dimmer, "ts column must be dimmer");
+        }
+        // Fixed severity column: label left-aligned, severity colour.
+        let sev_field: String = row.chars().take(18).skip(12).collect();
+        assert_eq!(
+            sev_field,
+            format!("{sev:<6}"),
+            "sev column width/label wrong: {sev_field:?}"
+        );
+        for (i, c) in sev.chars().enumerate() {
+            let cell = &buf[(12 + i as u16, y)];
+            assert_eq!(cell.fg, sev_color, "sev {sev} colour wrong");
+            assert_eq!(cell.symbol(), c.to_string());
+        }
+        // Message: src folded in as a dim prefix, then the fg message.
+        let msg_field: String = row.chars().skip(18).take(30).collect();
+        assert!(
+            msg_field.starts_with(&format!("[{src}] {msg}")),
+            "msg column missing dim src prefix: {msg_field:?}"
+        );
+        let cell = &buf[(18, y)];
+        assert_eq!(cell.fg, t.dim, "src prefix must be dim");
+    }
+}
+
+/// r12: status bar layout — filter left, buffered count, warnings-only
+/// toggle RIGHT-aligned (mockup `.logbar`).
+#[test]
+fn dashboard_logs_status_bar_toggle_right() {
+    let mut app = populated_app();
+    app.view = View::Logs;
+    let buf = render(&mut app, 120, 32);
+    let rows = buf_rows(&buf, 120);
+    let y = find_row(&rows, "warnings-only").expect("status bar missing");
+    let row = &rows[y];
+    assert!(row.contains("filter: /"), "filter text left missing");
+    assert!(row.contains("lines buffered"), "buffered count missing");
+    // Toggle hugs the right inner edge (char-based: border + padding
+    // = 2 cols; find() is byte-based, so count chars before it).
+    let toggle_at = row.find("warnings-only").unwrap();
+    let pos = row[..toggle_at].chars().count();
+    assert!(
+        pos >= 120 - 2 - 18 - 2,
+        "toggle not right-aligned at char pos {pos}: {row}"
+    );
+    assert!(
+        row.trim_end().ends_with('│'),
+        "status bar not framed: {row}"
+    );
+    // ON state: the toggle carries the warn colour.
+    let mut app2 = populated_app();
+    app2.view = View::Logs;
+    app2.log_filter = LogFilter::Warnings;
+    let buf2 = render(&mut app2, 120, 32);
+    let rows2 = buf_rows(&buf2, 120);
+    let y2 = find_row(&rows2, "warnings-only: on").expect("toggle-on missing");
+    let warn_cells = (100..118)
+        .filter(|x| buf2[(*x, y2 as u16)].fg == ui::theme::theme(0).warn)
+        .count();
+    assert!(warn_cells >= 1, "toggle-on state not warn-coloured");
+}
+
+/// r12: the no-match placeholder keeps the framed-panel treatment
+/// (borders flank the placeholder row) and reports the buffered count.
+#[test]
+fn dashboard_logs_no_match_placeholder_in_panel() {
+    let mut app = populated_app();
+    app.view = View::Logs;
+    // Warnings-only over an info-only fixture: nothing matches, so the
+    // placeholder (with the buffered count) renders in the panel.
+    app.log_filter = LogFilter::Warnings;
+    app.active_instance_mut().logs = Some(json!({"lines": [
+        { "t": 1_733_700_000.0, "lvl": "info", "src": "engine", "msg": "model loaded" },
+        { "t": 1_733_700_010.0, "lvl": "info", "src": "engine", "msg": "cache ok" },
+        { "t": 1_733_700_020.0, "lvl": "info", "src": "api",    "msg": "request ok" }
+    ]}));
+    let buf = render(&mut app, 120, 32);
+    let rows = buf_rows(&buf, 120);
+    let y = find_row(&rows, "No lines match").expect("no-match placeholder missing");
+    let row = &rows[y];
+    // Framed panel: borders flank the placeholder row (band insets 1).
+    assert_eq!(
+        row.chars().nth(1),
+        Some('│'),
+        "placeholder not inside the framed panel: {row}"
+    );
+    assert!(row.contains("3 buffered"), "buffered count missing: {row}");
+}
+
+/// r12 width smoke: the framed Logs tab (logbar + stream panel) must not
+/// clip at narrow and wide widths.
+#[test]
+fn logs_tab_width_smoke_100x30_and_140x40() {
+    for (width, height) in [(100u16, 30u16), (140u16, 40u16)] {
+        let mut app = populated_app();
+        app.view = View::Logs;
+        let buf = render(&mut app, width, height);
+        let rows = buf_rows(&buf, width);
+        let w = width as usize;
+        // Status bar: filter left + toggle right, both inside the frame.
+        let y = find_row(&rows, "warnings-only")
+            .unwrap_or_else(|| panic!("status bar clipped at {width}x{height}"));
+        let row = &rows[y];
+        assert!(
+            row.contains("filter: /"),
+            "filter clipped at {width}x{height}"
+        );
+        // Char-based position (find() is byte-based; the row carries
+        // multi-byte border/dot/dash glyphs).
+        let toggle_at = row.find("warnings-only").unwrap();
+        let pos = row[..toggle_at].chars().count();
+        assert!(
+            pos + 18 <= w - 2,
+            "toggle clipped at {width}x{height}: {row}"
+        );
+        // Stream: bordered panel with the log lines inside.
+        assert!(
+            rows.iter().any(|r| r.contains('┌')),
+            "stream frame missing at {width}x{height}"
+        );
+        for msg in ["model loaded", "cache evicted", "request failed"] {
+            assert!(
+                rows.iter().any(|r| r.contains(msg)),
+                "{msg:?} clipped at {width}x{height}"
+            );
+        }
+    }
+}
+
 /// Filter active: prompt row + filtered count + only matching rows.
 #[test]
 fn dashboard_with_filter() {
