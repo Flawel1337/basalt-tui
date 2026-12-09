@@ -42,31 +42,70 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         panel_area,
     );
     let inner = crate::ui::inner(panel_area);
+    // v8 width tiers: left columns TIME(9) ID(7) SLOT(4) ENDPOINT(capped
+    // 24, ellipsis via truncate_pad); the numeric block is LEFT-ALIGNED at
+    // a fixed inner column — 48 with SLOT/ENDPOINT shown, 26 without — and
+    // columns append rightward per tier. Missing values render `\u{2013}`.
+    let (headers, widths): (Vec<&str>, Vec<usize>) = match area.width {
+        w if w >= 140 => (
+            vec![
+                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR",
+                "PROMPT", "CACHE", "TTFT", "HIT%",
+            ],
+            vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6, 5],
+        ),
+        w if w >= 120 => (
+            vec![
+                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR",
+                "PROMPT", "CACHE", "TTFT",
+            ],
+            vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6],
+        ),
+        w if w >= 100 => (
+            vec!["TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR"],
+            vec![9, 7, 4, 24, 7, 7, 6],
+        ),
+        // <100: SLOT/ENDPOINT drop; a 7-wide spacer keeps the numeric
+        // block at inner col 26.
+        _ => (
+            vec!["TIME", "ID", "", "OUT", "TOK/S"],
+            vec![9, 7, 7, 7, 7],
+        ),
+    };
     let rows: Vec<Vec<String>> = app
         .filtered_requests()
         .into_iter()
         .map(|r| {
-            vec![
-                format::clock(r.time),
-                r.id.clone(),
-                r.slot.map(|s| format!("s{s}")).unwrap_or_else(|| "-".into()),
-                r.path.clone(),
-                r.output_tokens
-                    .map(format::count)
-                    .unwrap_or_else(|| "-".into()),
-                format::tok_s(r.decode_tok_s),
-                r.duration_s
-                    .map(format::duration)
-                    .unwrap_or_else(|| "-".into()),
-            ]
+            let mut cells = vec![format::clock(r.time), r.id.clone()];
+            if area.width >= 100 {
+                cells.push(format::dash_or(r.slot, |s| format!("s{s}")));
+                cells.push(r.path.clone());
+            } else {
+                // Narrow tier: SLOT/ENDPOINT drop; a blank spacer keeps the
+                // numeric block at inner col 26.
+                cells.push(String::new());
+            }
+            // Numeric block (left-aligned at the fixed column above).
+            cells.push(format::dash_or(r.output_tokens, format::count));
+            cells.push(format::dash_or(r.decode_tok_s, |x| format::tok_s(Some(x))));
+            if area.width >= 100 {
+                cells.push(format::dash_or(r.duration_s, format::duration));
+            }
+            if area.width >= 120 {
+                cells.push(format::dash_or(r.prompt_tokens, format::k_tokens));
+                cells.push(format::dash_or(r.reused, format::k_tokens));
+                cells.push(format::dash_or(r.ttft_s, format::ttft));
+            }
+            if area.width >= 140 {
+                cells.push(format::dash_or(r.hit_rate, format::hit_pct));
+            }
+            cells
         })
         .collect();
-    let fixed = 8 + 8 + 4 + 8 + 8 + 7 + 6;
-    let endpoint_w = (inner.width as usize).saturating_sub(fixed + 2).max(6);
     let table = widgets::make_table(
-        &["TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR"],
+        &headers,
         rows,
-        &[8, 8, 4, endpoint_w, 8, 8, 7],
+        &widths,
         Style::new().fg(t.dim),
     );
     f.render_widget(table, inner);

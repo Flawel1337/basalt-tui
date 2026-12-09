@@ -677,6 +677,79 @@ fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
 
 
 
+/// v8: RECENT REQUESTS width tiers — columns append rightward per width and
+/// the numeric block stays left-aligned at a FIXED inner column (48 with
+/// SLOT/ENDPOINT shown, 26 without).
+#[test]
+fn requests_table_width_tiers() {
+    let app = twelve_requests_app();
+    for (cols, expect, absent) in [
+        (140usize, &["PROMPT", "CACHE", "TTFT", "HIT%"][..], &[][..]),
+        (120, &["PROMPT", "CACHE", "TTFT"][..], &["HIT%"][..]),
+        (100, &["OUT", "TOK/S", "DUR"][..], &["PROMPT", "CACHE", "TTFT", "HIT%"][..]),
+        (80, &["OUT", "TOK/S"][..], &["SLOT", "ENDPOINT", "DUR"][..]),
+    ] {
+        let buf = render(&app, cols as u16, 34);
+        let lines = buf_rows(&buf, cols as u16);
+        let header = lines
+            .iter()
+            .find(|l| l.contains("TIME"))
+            .unwrap_or_else(|| panic!("{cols} cols: header row missing"));
+        for col in expect {
+            assert!(header.contains(col), "{cols} cols missing {col}: {header:?}");
+        }
+        for col in absent {
+            assert!(!header.contains(col), "{cols} cols must not show {col}: {header:?}");
+        }
+        let row = lines
+            .iter()
+            .find(|l| l.contains("req-00"))
+            .unwrap_or_else(|| panic!("{cols} cols: req-00 row missing"));
+        let start = if cols >= 100 { 48 } else { 26 };
+        assert!(
+            numeric_block_starts_at(row, start),
+            "{cols} cols: numeric block must start at col {start}: {row:?}"
+        );
+        // Tier-specific data values render in the row (not just headers):
+        // OUT/TOK/S at every tier, DUR from 100, K-notation + hit% at 140.
+        assert!(row.contains("100"), "{cols} cols: OUT value missing: {row:?}");
+        assert!(row.contains("200.0"), "{cols} cols: TOK/S value missing: {row:?}");
+        if cols >= 100 {
+            assert!(row.contains("3.5 s"), "{cols} cols: DUR value missing: {row:?}");
+        }
+        if cols >= 140 {
+            assert!(row.contains("117.9K"), "140 cols: K-notation missing: {row:?}");
+            assert!(row.contains("89%"), "140 cols: hit% missing: {row:?}");
+        }
+    }
+}
+
+/// v8: ENDPOINT capped at 24 chars, truncated with an ellipsis.
+#[test]
+fn endpoint_truncates_with_ellipsis() {
+    let mut app = twelve_requests_app();
+    app.active_instance_mut().requests[0].path =
+        "/v1/chat/completions/very/long/path/example/here".into();
+    let buf = render(&app, 120, 34);
+    let lines = buf_rows(&buf, 120);
+    let row = lines
+        .iter()
+        .find(|l| l.contains("req-00"))
+        .expect("req-00 row missing");
+    assert!(row.contains('\u{2026}'), "endpoint ellipsis missing: {row:?}");
+}
+
+/// v8: true when the row's numeric block starts at inner column `col`
+/// (measured from the panel's inner content, leading `\u{2502}` border
+/// excluded): the gap before the block is blank and the block's first
+/// char is not.
+fn numeric_block_starts_at(line: &str, col: usize) -> bool {
+    let cols: Vec<char> = line.chars().collect();
+    let off = usize::from(cols.first() == Some(&'\u{2502}'));
+    cols.get(off + col - 1).is_some_and(|c| c.is_whitespace())
+        && cols.get(off + col).is_some_and(|c| !c.is_whitespace())
+}
+
 /// v6: one instance with a full 12-request ring buffer (the fill ceiling).
 fn twelve_requests_app() -> App {
     let mut app = populated_app();
