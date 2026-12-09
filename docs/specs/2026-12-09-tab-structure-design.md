@@ -202,3 +202,19 @@ Owner feedback on the live Slots tab (screenshot), four fixes — slots.rs only:
 - **Gen right-aligned:** the `gen <accepted> <accept-%>` block must end flush
   at the card's inner right edge (same alignment discipline as the status
   pill); keep the placeholder (`gen 0`) when draft stats are unreported.
+
+## r10 hardware-tab amendment (2026-12-09 — owner live re-check)
+
+Owner verdict: Requests + Slots tabs approved; Hardware tab next. Three
+directives:
+
+- **Follow the mockup:** `mockups/hardware.html` (+ `style.css`) is the visual
+  reference for the Hardware tab composition (full-width GPU panel, CPU +
+  Memory side by side, experts mosaic).
+- **No tab number:** the Hardware tab drops its count badge (matching the
+  Requests treatment in r6).
+- **Calm mosaic:** the experts-map mosaic's inactive cells are currently
+  noisy orange on an orange block background. Inactive cells must be calm
+  grey (like the owner's basalt-browser reference: a few grey shades for
+  depth), with active/hot cells standing out in the accent palette; no orange
+  block background.
