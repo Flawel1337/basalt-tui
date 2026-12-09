@@ -4,9 +4,10 @@
 //! queued (dim). r6: the table fills the content band — a keyboard-
 //! scrollable window over the capped retained-request buffer, with a
 //! position indicator in the panel title and mock-aligned columns
-//! (# / Model / Prompt / Compl / Total / Decode / TTFT / Status) where
-//! the Model column flexes to absorb slack and the rest drop only when
-//! the width genuinely cannot carry them.
+//! (# / Model / Endpoint / Prompt / Compl / Total / Decode / TTFT /
+//! Status) where the Model column flexes to absorb slack, the Endpoint
+//! column ellipsizes at mid widths and drops at narrow ones, and the
+//! rest drop only when the width genuinely cannot carry them.
 
 use ratatui::{
     Frame,
@@ -73,15 +74,31 @@ pub fn render(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
         widgets::panel(title, Style::new().fg(t.panel), Style::new().fg(t.accent2)),
         bands[0],
     );
-    // r6 responsive columns (mock `.tbl` column set): the fixed block
+    // r6/r7 responsive columns (mock `.tbl` column set): the fixed block
     // keeps mock-true widths; MODEL flexes (absorbs all slack — a wider
-    // terminal gets a wider model column, never a dropped one). Tier
-    // thresholds account for the chrome inset: the panel zone is the
-    // terminal width minus 2 (1-col padding each side), so 78 keeps the
-    // full set at 80-col terminals; below that, columns drop only when
-    // the width genuinely cannot carry them (latency stays visible in
-    // the Last request panel).
+    // terminal gets a wider model column, never a dropped one). r7:
+    // ENDPOINT rides after MODEL — full-width at the owner's width
+    // (table inner >= 120, i.e. 124-col terminals and up), ellipsized
+    // at mid widths (100-123 cols), dropped only when the width
+    // genuinely cannot carry it (the endpoint stays visible in the Last
+    // request panel at every tier). Tier thresholds ride on the tab's
+    // area width (terminal width minus the 2-col chrome inset); the
+    // table inner is area minus the 2-col panel borders.
     let (headers, widths, model_flex): (Vec<&str>, Vec<usize>, bool) = match area.width {
+        w if w >= 122 => (
+            vec![
+                "#", "MODEL", "ENDPOINT", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
+            ],
+            vec![7, 15, 28, 7, 7, 7, 7, 6, 13],
+            true,
+        ),
+        w if w >= 98 => (
+            vec![
+                "#", "MODEL", "ENDPOINT", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
+            ],
+            vec![7, 15, 14, 7, 7, 7, 7, 6, 13],
+            true,
+        ),
         w if w >= 78 => (
             vec![
                 "#", "MODEL", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
@@ -115,6 +132,12 @@ pub fn render(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
     } else {
         0
     };
+    // r7: ENDPOINT column width (None when the tier drops it); the path
+    // ellipsizes via truncate_pad when it outgrows the column.
+    let endpoint_w = headers
+        .iter()
+        .position(|h| *h == "ENDPOINT")
+        .map(|i| widths[i]);
     let rows: Vec<Row> = shown
         .iter()
         .skip(off)
@@ -130,6 +153,9 @@ pub fn render(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
                     widgets::truncate_pad(&model_name(app), model_w),
                     Style::new().fg(t.accent2),
                 )));
+            }
+            if let Some(ep_w) = endpoint_w {
+                cells.push(styled_cell(widgets::truncate_pad(&r.path, ep_w), t));
             }
             cells.push(num_cell(
                 format::dash_or(r.prompt_tokens, format::count),
