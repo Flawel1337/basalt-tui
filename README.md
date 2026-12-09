@@ -5,7 +5,10 @@ watch decode/prefill throughput, slot context fill, expert routing, hardware loa
 recent requests from a single terminal.
 
 ![basalt-tui — idle overview](docs/screenshots/overview-idle.png)
+
 ![basalt-tui — generating overview](docs/screenshots/overview-generating.png)
+
+*Idle and generating states — decode/prefill throughput, slot context fill, expert-routing heatmap, hardware load and recent requests at a glance.*
 
 ## Features
 
@@ -73,11 +76,3 @@ API keys are never printed. CLI overrides:
 | `/` | filter requests by text |
 | `?` | toggle help |
 | `q` / `Ctrl+C` | quit |
-
-## Contributing
-
-Fork → branch → PR. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-MIT — see [LICENSE](LICENSE).
