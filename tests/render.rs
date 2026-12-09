@@ -1960,3 +1960,35 @@ fn experts_map_v14_warm_tint_hot_tiles() {
         assert_ne!(*fg, *bg, "hot tile not inverted (fg == bg)");
     }
 }
+
+/// r2 smoke check: fixed chrome must not clip at narrow and wide widths.
+/// Hero strip = rows 1..=3, tab bar = row 4 (per draw()'s chrome layout).
+#[test]
+fn tab_structure_width_smoke_100x30_and_140x40() {
+    for (width, height) in [(100u16, 30u16), (140u16, 40u16)] {
+        let app = populated_app();
+        let buf = render(&app, width, height);
+        let w = buf.area().width as usize;
+        let line = |y: u16| -> String {
+            buf.content()[y as usize * w..(y as usize + 1) * w]
+                .iter()
+                .map(|c| c.symbol())
+                .collect()
+        };
+        // draw() insets via inner(): hero = rows 2..=4, tab bar = row 5.
+        let hero: String = (2..=4u16).map(&line).collect();
+        for label in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
+            assert!(
+                hero.contains(label),
+                "{width}x{height}: hero tile '{label}' clipped from hero strip"
+            );
+        }
+        let tabs = line(5);
+        for label in ["Requests", "Slots", "Hardware", "Logs"] {
+            assert!(
+                tabs.contains(label),
+                "{width}x{height}: tab label '{label}' clipped from tab bar"
+            );
+        }
+    }
+}
