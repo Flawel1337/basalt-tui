@@ -126,7 +126,7 @@ pub fn tint_of(base: Color, accent: Color, amount: f64) -> Color {
     };
     let (b0, b1, b2) = gray(base);
     let (a0, a1, a2) = gray(accent);
-    let mix = |b: u8, a: u8| ((b as f64 + (a as f64 - b as f64) * amount).round() as u8);
+    let mix = |b: u8, a: u8| (b as f64 + (a as f64 - b as f64) * amount).round() as u8;
     Color::Rgb(mix(b0, a0), mix(b1, a1), mix(b2, a2))
 }
 
