@@ -264,3 +264,33 @@ Wireframe:
 |                                                                       |
 |  PCIe     rx 6 MB/s · tx 3 MB/s                                      |
 ```
+
+### v6 — dashboard vertical fill (owner feedback 2026-12-09)
+
+Owner: after v5 the bottom keymap bar is no longer visually sticky — a huge blank
+band sits between the totals strip and the footer, and RECENT REQUESTS shows only
+2 lines although there is space for more.
+
+1. **RECENT REQUESTS is the flexible filler zone:** it grows to consume all
+   leftover vertical space (min 6 table rows at 34-row terminals, showing as many
+   of the 12 ring-buffer requests as fit), so the dead band disappears; footer and
+   totals stay bottom-anchored right below the content.
+2. **Layout rule:** fixed zones (header, hero strip, SLOTS|HARDWARE, EXPERTS MAP,
+   totals, footer) keep their v5 minimums; the requests zone takes the remainder
+   (Max = all 12 when the terminal is tall enough); on very tall terminals (>40
+   rows) surplus still goes to requests first, then to extra EXPERTS MAP rows.
+3. **Tests:** render tests at 34 rows assert the requests table shows >= 8 request
+   rows and no blank band > 1 row between the totals strip and the footer; at 40+
+   rows all 12 requests render.
+4. Cube meters, spacing, labels, colors and all keys unchanged — layout fill only.
+
+Wireframe:
+```
+| RECENT REQUESTS — 12 shown                                         |
+| TIME        ID      SLOT  ENDPOINT                OUT   TOK/S  DUR |
+| 12:55:25   r_3511   s0   /v1/chat/completions   3,648  279.4 13.7s |
+| 12:55:19   r_3510   s1   /v1/chat/completions     889  265.3  3.5s |
+| ... (as many of the 12 as fit; footer + totals hug the content)    |
+| idle · 3,511 req · 311,484,456 prompt · 5,510,612 cache · up 4.0 d |
+| Tab instance · u model · x evict · b browser · ... · q quit        |
+```
