@@ -454,3 +454,36 @@ s0  idle  [███████████████████████
 s1  idle  [██████████████████████████████████████░░░░░░░░]  ctx  122K/262K
     draft 59.3% · 46.5% · VRAM 97.1% · PCIe 0.0% · RAM 2.9% · look/s 0
 ```
+
+### v11 — experts map inverted-ember mosaic (owner-picked direction B, 2026-12-09)
+
+Owner: optimize the experts map, cooler variants. Chosen B (inverted-ember
+mosaic) on top of the A optimizations.
+
+1. **Adaptive coverage:** map rows adapt to available panel height (min 3, max
+   8); stride-sample so shown count ≈ rows × inner cols (≥1280 experts at
+   typical widths instead of 640); caption reports `N of TOTAL shown`.
+2. **Relative heat:** routed brightness = 4 shades quantiled against the current
+   window max (not absolute counts), so light traffic still shows contrast.
+3. **Inverted ember tiles:** experts with `recent < 1.0s` render as inverted
+   tiles — ember background, dark foreground hex glyph — so hot experts pop as
+   lit tiles; idle experts stay quiet tier-colored hexes (⬡) with the relative
+   brightness shades. Tier colors unchanged (vram/peer/ram/ssd palette).
+4. **Inline legend strip:** one thin row above the map with colored block
+   swatches per tier (`█vram █peer █ram █ssd`), shown when inner ≥ 60 cols,
+   skipped otherwise (caption then carries the legend).
+5. **Caption:** `N of 10240 shown · [tile] = hot (<1s) · brightness = routed
+   (relative)`; empty experts_map degrades to caption-only without panicking.
+6. **Tests:** row count adapts across panel heights (3–8); ember cell carries
+   inverted style (bg = ember) in TestBuffer; 4 brightness shades produced on
+   skewed routed data; legend strip present at wide / absent at narrow; stride
+   coverage ≥1280 at 120-col window.
+7. Wireframe:
+```
+EXPERTS MAP
+█vram █peer █ram █ssd                       (inline swatches)
+⬡ ⬡ [⬡] ⬡ ⬡ ⬡ [⬡]  ⬡ ⬡ ⬡ [⬡] ⬡ ⬡ ⬡ ⬡  ⬡ ⬡ [⬡] ⬡ ⬡ ⬡ ⬡ 
+ ⬡ ⬡  ⬡ [⬡]  ⬡  ⬡ ⬡ ⬡ ⬡ ⬡ [⬡] ⬡ ⬡  ⬡ ⬡  ⬡ ⬡ [⬡] ⬡ ⬡ ⬡ ⬡ 
+1280 of 10240 shown · [⬡] = hot (<1s) · brightness = routed (relative)
+(brackets = inverted ember tile; swatch colors per tier)
+```
