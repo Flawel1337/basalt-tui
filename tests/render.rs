@@ -1748,6 +1748,104 @@ fn slots_empty_state_renders() {
     );
 }
 
+// --- r8 — SLOTS: compact cards, placeholder-stable rows, adaptive grid ---
+
+/// r8: cards are content-sized — the grid + summary stack at the top of
+/// the band and the space below stays empty whitespace (no stretching).
+#[test]
+fn slots_cards_compact_not_stretched() {
+    let rows = buf_rows(&render_slots(100, 30, &two_slot_fixture()), 100);
+    // Grid band: card borders occupy rows 0..=5 (CARD_H = 6), then a
+    // 1-row gutter; the summary panel title sits at row 7.
+    assert_eq!(find_row(&rows, "slot-0").unwrap(), 0, "card title row");
+    assert_eq!(
+        find_row(&rows, "Slot summary").unwrap(),
+        7,
+        "summary band position"
+    );
+    // Row 5 is the card bottom border, row 6 the empty gutter.
+    assert!(
+        rows[5].contains('\u{2514}'),
+        "card bottom border missing: {:?}",
+        rows[5]
+    );
+    assert!(
+        rows[6].trim().is_empty(),
+        "gutter row should be empty: {:?}",
+        rows[6]
+    );
+    // Everything below the summary panel is whitespace — cards do NOT
+    // stretch to fill the terminal.
+    for (y, row) in rows.iter().enumerate().skip(12) {
+        assert!(
+            row.trim().is_empty(),
+            "row {y} should be whitespace below the summary: {row:?}"
+        );
+    }
+}
+
+/// r8: every card renders a FIXED row structure with placeholders when
+/// data is absent — a bare slot (id only) lays out identically to a
+/// populated one (summary band never shifts).
+#[test]
+fn slots_fixed_rows_regardless_of_data() {
+    // Bare slot: only an id — all fields fall back to placeholders.
+    let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    app.active_instance_mut().conn = ConnState::Live;
+    app.active_instance_mut().slots = Some(json!([ { "id": 7 } ]));
+    let bare = buf_rows(&render_slots(100, 16, &app), 100);
+    let text = bare.concat();
+    assert!(text.contains("ctx 0"), "missing ctx placeholder: {text:?}");
+    assert!(
+        text.contains("\u{25cb} IDLE"),
+        "missing idle placeholder pill: {text:?}"
+    );
+    assert!(
+        text.contains("0 / 0 tok"),
+        "missing token placeholders: {text:?}"
+    );
+    assert!(
+        text.contains("gen 0"),
+        "missing generations placeholder: {text:?}"
+    );
+    assert!(
+        text.contains("experts \u{2014}"),
+        "missing experts placeholder: {text:?}"
+    );
+    // Same geometry as a populated 2-slot render: grid band 6 rows +
+    // gutter, summary title at row 7 — data presence never shifts layout.
+    assert_eq!(find_row(&bare, "slot-7").unwrap(), 0, "bare card title row");
+    assert_eq!(
+        find_row(&bare, "Slot summary").unwrap(),
+        7,
+        "bare summary position"
+    );
+    let populated = buf_rows(&render_slots(100, 16, &two_slot_fixture()), 100);
+    assert_eq!(
+        find_row(&populated, "Slot summary").unwrap(),
+        find_row(&bare, "Slot summary").unwrap(),
+        "summary position must not shift with data presence"
+    );
+}
+
+/// r8: the grid adapts to the live slot count at compact card height —
+/// 8 slots wrap to two card rows (4 per row) above the summary.
+#[test]
+fn slots_grid_wraps_at_eight_slots() {
+    let rows = buf_rows(&render_slots(140, 30, &n_slot_fixture(8)), 140);
+    assert_eq!(find_row(&rows, "slot-0").unwrap(), 0, "first card row");
+    assert_eq!(
+        find_row(&rows, "slot-4").unwrap(),
+        7,
+        "second card row (CARD_H + GUTTER)"
+    );
+    assert_eq!(
+        find_row(&rows, "Slot summary").unwrap(),
+        14,
+        "summary below two card rows"
+    );
+}
+
 // ======================================================================
 // v11 — experts map inverted-ember mosaic.
 // ======================================================================
