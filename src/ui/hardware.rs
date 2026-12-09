@@ -1,5 +1,6 @@
 //! HARDWARE panel (v2 row 2, right): per-GPU util/VRAM gauges + PCIe,
-//! CPU/RAM gauges + sparkline.
+//! CPU/RAM gauges + v3 fine-grained history graph rows (recent-max scaled).
+//! Gauges keep the filled-vs-unfilled bar pattern the owner likes.
 
 use ratatui::{
     Frame,
@@ -35,12 +36,19 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         return;
     }
     let bar_w = (inner.width as usize).saturating_sub(34).max(4);
+
+    // v3: gauges + history graphs are the priority rows; PCIe/throttle
+    // detail rows trim first when the panel is height-tight.
+    let mut core: Vec<Line> = Vec::new();
+    let mut detail: Vec<Line> = Vec::new();
     for g in inst.gpus.iter().take(4) {
-        lines.extend(gpu_lines(g, bar_w, t));
+        let (g_core, g_detail) = gpu_lines(g, bar_w, t);
+        core.extend(g_core);
+        detail.extend(g_detail);
     }
-    // CPU / RAM gauges + cpu sparkline.
+    // CPU / RAM gauges.
     if let Some(c) = inst.cpu_util {
-        lines.push(widgets::gauge_line(
+        core.push(widgets::gauge_line(
             "CPU",
             c / 100.0,
             bar_w,
@@ -51,7 +59,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     }
     if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total) {
         if tt > 0.0 {
-            lines.push(widgets::gauge_line(
+            core.push(widgets::gauge_line(
                 "RAM",
                 u / tt,
                 bar_w,
@@ -61,16 +69,52 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             ));
         }
     }
-    lines.push(widgets::sparkline_line(
+    // v3: fine-grained history graph rows (CPU + RAM) in the same
+    // btop-style ramp; the gauges above stay filled-vs-unfilled.
+    core.push(history_row(
+        "CPU",
         &app.rings.cpu_util.values(),
-        Style::new().fg(t.spark),
+        inner.width as usize,
+        t,
     ));
+    core.push(history_row(
+        "RAM",
+        &app.rings.ram_util.values(),
+        inner.width as usize,
+        t,
+    ));
+
+    let avail = inner.height as usize;
+    let fits = avail >= core.len() + detail.len();
+    lines.extend(core);
+    if fits {
+        lines.extend(detail);
+    }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// Two gauge lines (util, VRAM) + a PCIe line per GPU.
-fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+/// One labeled history-graph row: `LABEL ` + ramp graph + `max NNN` label.
+fn history_row(label: &str, values: &[f64], width: usize, t: &Theme) -> Line<'static> {
+    let graph_w = width.saturating_sub(6);
+    let mut line = widgets::history_graph_line(
+        values,
+        graph_w,
+        Style::new().fg(t.spark),
+        Style::new().fg(t.dim),
+    );
+    let mut spans = vec![Span::styled(
+        format!("{label:<6}"),
+        Style::new().fg(t.fg),
+    )];
+    spans.append(&mut line.spans);
+    Line::from(spans)
+}
+
+/// Per-GPU rows split into core (gauges) and detail (PCIe, throttle) lines;
+/// detail lines trim first when the panel is height-tight.
+fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+    let mut core = Vec::new();
+    let mut detail = Vec::new();
     let label = format!("GPU{}", g.index);
     if let (Some(u), Some(l)) = (g.power, g.power_limit) {
         if l > 0.0 {
@@ -81,7 +125,7 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
                 l,
                 g.util.map(|x| format!("{x:.0}%")).unwrap_or("\u{2014}".into()),
             );
-            lines.push(owned_gauge(
+            core.push(owned_gauge(
                 &label,
                 u / l,
                 bar_w,
@@ -94,7 +138,7 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
     if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
         if tt > 0.0 {
             let value = format!("{} / {}", format::size(u), format::size(tt));
-            lines.push(owned_gauge(
+            core.push(owned_gauge(
                 "VRAM",
                 u / tt,
                 bar_w,
@@ -112,17 +156,17 @@ fn gpu_lines(g: &GpuInfo, bar_w: usize, t: &Theme) -> Vec<Line<'static>> {
         .pcie_tx_mb
         .map(|x| format!("{x:.0} MB/s"))
         .unwrap_or_else(|| "\u{2014}".into());
-    lines.push(Line::from(Span::styled(
-        format!("PCIe   rx {rx} · tx {tx}"),
+    detail.push(Line::from(Span::styled(
+        format!("PCIe   rx {rx} \u{00b7} tx {tx}"),
         Style::new().fg(t.dim),
     )));
     if !g.throttle.is_empty() {
-        lines.push(Line::from(Span::styled(
+        detail.push(Line::from(Span::styled(
             format!("       throttle: {}", g.throttle),
             Style::new().fg(t.bad),
         )));
     }
-    lines
+    (core, detail)
 }
 
 /// Owned-string gauge line (label/value formatted into the line, no borrows).

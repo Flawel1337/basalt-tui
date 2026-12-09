@@ -173,7 +173,11 @@ fn main() {
             std::process::exit(2);
         }
     };
-    rt.block_on(run(instances, args.interval.unwrap_or(1.0)))
+    rt.block_on(run(
+        instances,
+        args.interval.unwrap_or(1.0),
+        cfg.map_glyphs,
+    ))
         .unwrap_or_else(|e| {
             // Best effort: terminal may still be in raw mode.
             let _ = terminal::disable_raw_mode();
@@ -183,7 +187,11 @@ fn main() {
         });
 }
 
-async fn run(instances: Vec<(Instance, Option<String>)>, interval_secs: f64) -> Result<()> {
+async fn run(
+    instances: Vec<(Instance, Option<String>)>,
+    interval_secs: f64,
+    map_glyphs: basalt_tui::ui::widgets::MapGlyphs,
+) -> Result<()> {
     let interval = Duration::from_secs_f64(interval_secs.max(0.1));
 
     // Terminal setup.
@@ -204,6 +212,7 @@ async fn run(instances: Vec<(Instance, Option<String>)>, interval_secs: f64) -> 
         auths.push(auth);
     }
     let mut app = App::new(apps);
+    app.map_glyphs = map_glyphs;
 
     // Spawn pollers + refresh channels.
     let mut refresh_txs = Vec::new();

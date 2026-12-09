@@ -1,4 +1,5 @@
-//! Reusable widgets: Sparkline, Bar/Gauge, BoxedPanel, Table helpers.
+//! Reusable widgets: Sparkline, Bar/Gauge, fine-grained history graphs
+//! (btop gpu-totals style), experts-map glyphs, BoxedPanel, Table helpers.
 //! All unicode-block based; pure string helpers are unit-tested directly.
 
 use ratatui::{
@@ -66,6 +67,133 @@ pub fn gauge_line<'a>(
         Span::styled(bar_str(frac, width, false), bar_style),
         Span::styled(format!(" {value_text}"), label_style),
     ])
+}
+
+/// Fine-grained history-graph ramp (btop gpu-totals style), low -> high fill:
+/// eight lower-block shades. Height encodes the value relative to the
+/// recent-max horizon, so even a fully filled moment reads as shape, not
+/// color mass.
+const GRAPH_RAMP: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+
+/// Recent-max horizon for a history graph (finite values only); 0.0 when empty.
+pub fn graph_horizon(values: &[f64]) -> f64 {
+    values
+        .iter()
+        .filter(|v| v.is_finite())
+        .cloned()
+        .fold(0.0f64, f64::max)
+}
+
+/// Ramp character for one value against the scale horizon.
+fn ramp_char(value: f64, scale: f64) -> char {
+    let frac = if value.is_finite() && value > 0.0 {
+        (value / scale).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let idx = (frac * (GRAPH_RAMP.len() as f64 - 1.0)).round() as usize;
+    GRAPH_RAMP[idx.min(GRAPH_RAMP.len() - 1)]
+}
+
+/// Fine-grained character history graph over a sample series: the series is
+/// aggregated per cell (max) into `width` cells and scaled against the
+/// recent-max horizon. Returns the graph string and the horizon value.
+pub fn history_graph(values: &[f64], width: usize) -> (String, f64) {
+    let horizon = graph_horizon(values);
+    let scale = if horizon > 0.0 { horizon } else { 1.0 };
+    let n = values.len();
+    let mut s = String::with_capacity(width);
+    if n == 0 {
+        // Empty history: baseline cells only.
+        s.push_str(&GRAPH_RAMP[0].to_string().repeat(width));
+        return (s, horizon);
+    }
+    for i in 0..width {
+        let m = if n >= width {
+            // Even contiguous chunks per cell, aggregated by max.
+            let lo = (i * n) / width;
+            let hi = (((i + 1) * n) / width).max(lo + 1).min(n);
+            values[lo..hi]
+                .iter()
+                .cloned()
+                .fold(f64::NEG_INFINITY, f64::max)
+        } else {
+            // Series shorter than the graph: one sample per cell,
+            // baseline-padded to the right.
+            values.get(i).copied().unwrap_or(0.0)
+        };
+        s.push(ramp_char(m, scale));
+    }
+    (s, horizon)
+}
+
+/// Scale label for a history-graph horizon, e.g. `max 1.8K`.
+pub fn max_label(horizon: f64) -> String {
+    format!("max {}", crate::format::compact_count(horizon))
+}
+
+/// History-graph line: fine-grained ramp chars over the series (recent-max
+/// scaled) plus a small `max NNN` scale label when there is room.
+pub fn history_graph_line(
+    values: &[f64],
+    width: usize,
+    style: Style,
+    label_style: Style,
+) -> Line<'static> {
+    let horizon = graph_horizon(values);
+    let label = max_label(horizon);
+    let label_w = label.chars().count();
+    if width >= label_w + 3 {
+        let (graph, _) = history_graph(values, width - label_w - 1);
+        Line::from(vec![
+            Span::styled(graph, style),
+            Span::styled(format!(" {label}"), label_style),
+        ])
+    } else {
+        let (graph, _) = history_graph(values, width);
+        Line::from(Span::styled(graph, style))
+    }
+}
+
+/// Experts-map glyph modes (config `map_glyphs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MapGlyphs {
+    /// Hex glyphs echoing the web map: `\u{2b22}` ember / `\u{2b21}` otherwise.
+    #[default]
+    Hex,
+    /// v2 block symbols per tier: `\u{2588} \u{2593} \u{2592} \u{2591}`.
+    Blocks,
+}
+
+impl MapGlyphs {
+    /// Parse the config value; anything unknown falls back to hex.
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "blocks" => MapGlyphs::Blocks,
+            _ => MapGlyphs::Hex,
+        }
+    }
+
+    /// Glyph for one experts-map cell: ember vs plain hex in hex mode;
+    /// tier symbol (vram/peer/ram/ssd) in blocks mode.
+    pub fn glyph(&self, tier: i64, ember: bool) -> char {
+        match self {
+            MapGlyphs::Hex => {
+                if ember {
+                    '\u{2b22}' // \u{2b22}
+                } else {
+                    '\u{2b21}' // \u{2b21}
+                }
+            }
+            MapGlyphs::Blocks => match tier {
+                0 => '\u{2588}', // vram
+                1 => '\u{2593}', // peer
+                2 => '\u{2592}', // ram
+                _ => '\u{2591}', // ssd (and unknown tiers)
+            },
+        }
+    }
 }
 
 /// Titled, bordered panel.
@@ -168,6 +296,83 @@ mod tests {
         // Out-of-range fracs clamp.
         assert_eq!(bar_str(2.5, 2, false), "\u{2588}\u{2588}");
         assert_eq!(bar_str(-1.0, 2, false), "\u{2591}\u{2591}");
+    }
+
+    #[test]
+    fn history_graph_ramp_across_fill_levels() {
+        // One ramp step per unit of fill: 0..=7 scaled to horizon 7.
+        let values: Vec<f64> = (0..=7).map(|x| x as f64).collect();
+        let (s, horizon) = history_graph(&values, 8);
+        assert_eq!(horizon, 7.0);
+        assert_eq!(s, "\u{2581}\u{2582}\u{2583}\u{2584}\u{2585}\u{2586}\u{2587}\u{2588}");
+    }
+
+    #[test]
+    fn history_graph_full_fill_and_edges() {
+        // A value at the horizon renders the top ramp char (100% filled).
+        let (s, horizon) = history_graph(&[7.0], 1);
+        assert_eq!(horizon, 7.0);
+        assert_eq!(s, "\u{2588}");
+        // Zero / negative / NaN values stay at the baseline char; the
+        // horizon is the max finite value (2.0 here), so it renders full.
+        let (s, horizon) = history_graph(&[0.0, -3.0, f64::NAN, 2.0], 4);
+        assert_eq!(horizon, 2.0);
+        assert_eq!(s.chars().count(), 4);
+        assert_eq!(s.chars().next().unwrap(), '\u{2581}');
+        assert_eq!(s.chars().nth(1).unwrap(), '\u{2581}');
+        assert_eq!(s.chars().nth(2).unwrap(), '\u{2581}');
+        assert_eq!(s.chars().nth(3).unwrap(), '\u{2588}');
+        // Empty series: baseline cells, no panic.
+        let (s, horizon) = history_graph(&[], 5);
+        assert_eq!(horizon, 0.0);
+        assert_eq!(s, "\u{2581}\u{2581}\u{2581}\u{2581}\u{2581}");
+        // Downsampled: 120 samples into 10 cells keeps cell maxes.
+        let vals: Vec<f64> = (0..120).map(|i| (i % 30) as f64).collect();
+        let (s, horizon) = history_graph(&vals, 10);
+        assert_eq!(horizon, 29.0);
+        assert_eq!(s.chars().count(), 10);
+    }
+
+    #[test]
+    fn history_graph_line_has_max_label() {
+        let line = history_graph_line(
+            &[10.0, 20.0, 30.0],
+            20,
+            Style::new(),
+            Style::new(),
+        );
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("max 30"), "missing max label: {text:?}");
+        assert!(text.contains('\u{2588}'), "missing full ramp char: {text:?}");
+        // Narrow widths drop the label instead of overflowing.
+        let line = history_graph_line(&[10.0], 4, Style::new(), Style::new());
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(!text.contains("max"), "label leaked at narrow width: {text:?}");
+    }
+
+    #[test]
+    fn max_label_formats_horizons() {
+        assert_eq!(max_label(0.0), "max 0");
+        assert_eq!(max_label(250.5), "max 250");
+        assert_eq!(max_label(1800.0), "max 2K");
+    }
+
+    #[test]
+    fn map_glyph_modes() {
+        // Hex mode: ember cells filled, others outline, regardless of tier.
+        assert_eq!(MapGlyphs::Hex.glyph(0, true), '\u{2b22}');
+        assert_eq!(MapGlyphs::Hex.glyph(3, false), '\u{2b21}');
+        // Blocks mode: tier symbols (v2 fallback).
+        assert_eq!(MapGlyphs::Blocks.glyph(0, true), '\u{2588}');
+        assert_eq!(MapGlyphs::Blocks.glyph(1, false), '\u{2593}');
+        assert_eq!(MapGlyphs::Blocks.glyph(2, true), '\u{2592}');
+        assert_eq!(MapGlyphs::Blocks.glyph(9, false), '\u{2591}');
+        // Parse: case/space tolerant, unknown -> hex default.
+        assert_eq!(MapGlyphs::parse("hex"), MapGlyphs::Hex);
+        assert_eq!(MapGlyphs::parse("BLOCKS"), MapGlyphs::Blocks);
+        assert_eq!(MapGlyphs::parse(" blocks "), MapGlyphs::Blocks);
+        assert_eq!(MapGlyphs::parse("sparkles"), MapGlyphs::Hex);
+        assert_eq!(MapGlyphs::default(), MapGlyphs::Hex);
     }
 
     #[test]

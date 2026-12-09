@@ -346,13 +346,13 @@ fn experts_map_grid_and_stride_caption() {
         "stride caption wrong: {:?}",
         text.lines().find(|l| l.contains("shown"))
     );
-    // Legend encodes the tier symbols.
-    for expected in ["\u{2588} VRAM", "\u{2593} peer", "\u{2592} RAM", "\u{2591} SSD"] {
+    // v3 default (hex): legend echoes the web hex map.
+    for expected in ["\u{2b22} ember", "\u{2b21} sampled"] {
         assert!(text.contains(expected), "legend {expected:?} missing");
     }
-    // The grid itself drew tier symbols far beyond the single legend marks.
-    let blocks = text.matches('\u{2588}').count();
-    assert!(blocks > 20, "grid did not render (only {blocks} block marks)");
+    // The grid itself drew hex glyphs far beyond the single legend marks.
+    let hexes = text.matches('\u{2b22}').count() + text.matches('\u{2b21}').count();
+    assert!(hexes > 20, "grid did not render (only {hexes} hex marks)");
 }
 
 /// v2.1: grid rows adapt to width — 3 rows at >=130 cols, 2 at 100..=129,
@@ -392,5 +392,75 @@ fn experts_map_empty_caption_only() {
         "empty placeholder missing"
     );
     assert!(text.contains("0 of 0 shown"), "empty count caption missing");
-    assert!(text.contains("\u{2588} VRAM"), "empty legend missing");
+    assert!(
+        text.contains("\u{2b22} ember"),
+        "empty legend missing"
+    );
+}
+
+/// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
+/// graphs (ramp chars + `max NNN` scale label) over ring-buffer history.
+#[test]
+fn hero_tiles_render_history_graphs() {
+    let mut app = populated_app();
+    // Feed a varied history so the graph shows real shape, not one sample.
+    for i in 0..30 {
+        app.rings.decode.push(50.0 + (i % 10) as f64 * 20.0);
+        app.rings.prefill.push(500.0 + (i % 7) as f64 * 100.0);
+    }
+    let text = buf_text(&render(&app, 120, 32));
+    // Scale labels present on the tok/s tiles (ring maxima: 250.5 / 1800).
+    assert!(text.contains("max 250"), "decode max label wrong: {text:?}");
+    assert!(text.contains("max 2K"), "prefill max label wrong");
+    // Fine-grained ramp chars rendered (lower blocks, not solid bars).
+    assert!(
+        text.contains('\u{2581}') && text.contains('\u{2588}'),
+        "ramp chars missing from hero graphs"
+    );
+}
+
+/// v3: hardware panel renders labeled CPU + RAM history graph rows in the
+/// same fine-grained style; the filled-vs-unfilled gauges stay.
+#[test]
+fn hardware_panel_renders_history_rows() {
+    let mut app = populated_app();
+    for i in 0..30 {
+        app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
+        app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
+    }
+    let text = buf_text(&render(&app, 120, 32));
+    assert!(text.contains("CPU"), "cpu gauge/row missing");
+    assert!(text.contains("RAM"), "ram gauge/row missing");
+    // History rows carry max labels for both rings.
+    assert!(text.contains("max 65"), "cpu history max label missing");
+    assert!(text.contains("max 62"), "ram history max label missing");
+    // Gauges keep the filled-vs-unfilled bar pattern.
+    assert!(text.contains('\u{2588}') && text.contains('\u{2591}'), "gauge bars missing");
+}
+
+/// v3: `map_glyphs = "blocks"` falls back to the v2 tier symbols and the
+/// blocks legend; hex mode is the default.
+#[test]
+fn experts_map_blocks_glyph_mode() {
+    let mut app = populated_app();
+    assert_eq!(app.map_glyphs, widgets_hex_default());
+    app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
+    let text = buf_text(&render(&app, 120, 32));
+    // Blocks legend: v2 tier symbols.
+    for expected in ["\u{2588} VRAM", "\u{2593} peer", "\u{2592} RAM", "\u{2591} SSD"] {
+        assert!(text.contains(expected), "blocks legend {expected:?} missing");
+    }
+    // Grid drew tier blocks beyond the legend marks.
+    let blocks = text.matches('\u{2588}').count();
+    assert!(blocks > 20, "blocks grid did not render ({blocks} marks)");
+    // Hex glyphs absent in blocks mode.
+    assert!(
+        !text.contains('\u{2b22}') && !text.contains('\u{2b21}'),
+        "hex glyphs leaked into blocks mode"
+    );
+}
+
+/// Convenience: the default glyph mode is hex.
+fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
+    basalt_tui::ui::widgets::MapGlyphs::default()
 }

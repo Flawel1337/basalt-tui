@@ -233,6 +233,8 @@ pub struct Rings {
     pub gpu_power: Ring<f64>,
     pub gpu_util: Ring<f64>,
     pub cpu_util: Ring<f64>,
+    /// v3: RAM utilization history (percent), feeds the RAM history graph.
+    pub ram_util: Ring<f64>,
 }
 
 impl Rings {
@@ -262,6 +264,11 @@ impl Rings {
         if let Some(x) = m.cpu_util {
             self.cpu_util.push(x);
         }
+        if let (Some(u), Some(tt)) = (m.ram_used, m.ram_total) {
+            if tt > 0.0 {
+                self.ram_util.push(u / tt * 100.0);
+            }
+        }
     }
 }
 
@@ -272,6 +279,8 @@ pub struct App {
     pub view: View,
     pub frozen: bool,
     pub theme_idx: usize,
+    /// v3: experts-map glyph style (config `map_glyphs`).
+    pub map_glyphs: crate::ui::widgets::MapGlyphs,
     pub rings: Rings,
     pub status: Option<String>,
     pub help: bool,
@@ -294,6 +303,7 @@ impl App {
             view: View::Overview,
             frozen: false,
             theme_idx: 0,
+            map_glyphs: Default::default(),
             rings: Rings::new(),
             status: None,
             help: false,
@@ -728,6 +738,9 @@ mod tests {
         );
         assert_eq!(app.rings.decode.len(), 1);
         assert_eq!(app.rings.gpu_util.len(), 1);
+        // v3: ram history ring fed from hardware snapshot (1024/2048 = 50%).
+        assert_eq!(app.rings.ram_util.len(), 1);
+        assert_eq!(app.rings.ram_util.values(), vec![50.0]);
     }
 
     #[test]

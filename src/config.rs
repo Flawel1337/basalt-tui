@@ -18,6 +18,9 @@ pub struct InstanceConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub instances: Vec<InstanceConfig>,
+    /// v3: experts-map glyph style — `"hex"` (default) or `"blocks"`.
+    #[serde(default)]
+    pub map_glyphs: crate::ui::widgets::MapGlyphs,
 }
 
 impl Default for Config {
@@ -28,6 +31,7 @@ impl Default for Config {
                 url: "http://127.0.0.1:8081".into(),
                 key: Some("file:~/.config/basalt/api-key".into()),
             }],
+            map_glyphs: Default::default(),
         }
     }
 }
@@ -110,6 +114,21 @@ pub fn save(path: &Path, cfg: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_glyphs_deserializes_both_modes() {
+        let cfg: Config = toml::from_str(
+            "map_glyphs = \"blocks\"\n[[instances]]\nname = \"a\"\nurl = \"http://a\"",
+        )
+        .unwrap();
+        assert_eq!(cfg.map_glyphs, crate::ui::widgets::MapGlyphs::Blocks);
+        // Missing key defaults to hex.
+        let cfg: Config = toml::from_str(
+            "[[instances]]\nname = \"a\"\nurl = \"http://a\"",
+        )
+        .unwrap();
+        assert_eq!(cfg.map_glyphs, crate::ui::widgets::MapGlyphs::Hex);
+    }
 
     #[test]
     fn seed_default_roundtrips() {

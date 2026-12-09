@@ -1,5 +1,6 @@
-//! Hero strip (v2 row 1): DECODE / PREFILL tok/s + sparklines,
-//! EXPERTS % bar (VRAM/PCIe/RAM split), GPU compact (temp/power/util).
+//! Hero strip (v2 row 1): DECODE / PREFILL tok/s + fine-grained history
+//! graphs (btop gpu-totals style, recent-max scaled), EXPERTS % bar
+//! (VRAM/PCIe/RAM split), GPU compact (temp/power/util history graph).
 
 use ratatui::{
     Frame,
@@ -50,7 +51,10 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     render_gpu_compact(app, inst, cols[3], f, t);
 }
 
-/// One tok/s metric tile: value, sparkline, sub-line.
+/// One tok/s metric tile: value, fine-grained history graph, sub-line.
+/// v3: the graph replaces the solid fill bar — ramp chars scaled to a
+/// recent-max horizon with a small `max NNN` label, so height encodes the
+/// rate and a fully filled moment still reads as shape.
 fn render_metric(
     title: &'static str,
     value: &str,
@@ -69,7 +73,12 @@ fn render_metric(
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(value.to_string(), val.add_modifier(Modifier::BOLD))),
-            widgets::sparkline_line(series, Style::new().fg(t.spark)),
+            widgets::history_graph_line(
+                series,
+                inner.width as usize,
+                Style::new().fg(t.spark),
+                Style::new().fg(t.dim),
+            ),
             Line::from(Span::styled(sub, Style::new().fg(t.dim))),
         ]),
         inner,
@@ -160,7 +169,12 @@ fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &
                     Style::new().fg(t.fg),
                 ),
             ]),
-            widgets::sparkline_line(&app.rings.gpu_util.values(), Style::new().fg(t.spark)),
+            widgets::history_graph_line(
+                &app.rings.gpu_util.values(),
+                inner.width as usize,
+                Style::new().fg(t.spark),
+                Style::new().fg(t.dim),
+            ),
             Line::from(Span::styled(
                 g.throttle
                     .is_empty()

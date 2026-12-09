@@ -1,11 +1,14 @@
-//! EXPERTS MAP (v2.1): full-width row between the SLOTS|HARDWARE row and
-//! RECENT REQUESTS. TUI mirror of the web dashboard's hex expert map.
+//! EXPERTS MAP (v2.1, v3 glyph modes): full-width row between the
+//! SLOTS|HARDWARE row and RECENT REQUESTS. TUI mirror of the web
+//! dashboard's hex expert map.
 //!
-//! One char per sampled expert, row-major. Symbol = where it lives
-//! (`█ ▓ ▒ ░` = vram/peer/ram/ssd); color brightness = routed lookups
-//! within `window_s` (4 quartile shades); `recent[i] < 1.0` -> ember accent
-//! (the web's "ember edge"). Stride-samples evenly when there are more
-//! experts than cells; caption reports "{shown} of {total} shown".
+//! One char per sampled expert, row-major. Glyph mode (config
+//! `map_glyphs`): hex — `⬢` ember (lookup <1 s) / `⬡` otherwise, echoing
+//! the web map; blocks — v2 tier symbols (`█ ▓ ▒ ░` = vram/peer/ram/ssd).
+//! Color brightness = routed lookups within `window_s` (4 quartile
+//! shades) except ember cells, which use the ember accent. Stride-samples
+//! evenly when there are more experts than cells; caption reports
+//! "{shown} of {total} shown".
 
 use ratatui::{
     Frame,
@@ -17,7 +20,7 @@ use ratatui::{
 
 use crate::state::App;
 use crate::ui::theme::Theme;
-use crate::ui::widgets;
+use crate::ui::widgets::{self, MapGlyphs};
 
 /// Grid rows: 2-3 normally, shrunk to 1 when the logs panel is open or
 /// width < 100 cols.
@@ -28,16 +31,6 @@ pub fn rows_for(logs_open: bool, width: u16) -> usize {
         3
     } else {
         2
-    }
-}
-
-/// Tier index -> symbol (where it lives).
-fn tier_symbol(tier: i64) -> char {
-    match tier {
-        0 => '\u{2588}', // vram
-        1 => '\u{2593}', // peer
-        2 => '\u{2592}', // ram
-        _ => '\u{2591}', // ssd (and unknown tiers)
     }
 }
 
@@ -90,6 +83,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         area,
     );
     let inner = crate::ui::inner(area);
+    let glyphs = app.map_glyphs;
     let mut lines: Vec<Line> = Vec::new();
     let Some(m) = app.active_instance().experts_map.as_ref() else {
         // Caption-only panel: no experts sampled yet.
@@ -101,7 +95,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             "0 of 0 shown",
             Style::new().fg(t.dim),
         )));
-        lines.push(legend_line(t));
+        lines.push(legend_line(t, glyphs));
         f.render_widget(Paragraph::new(lines), inner);
         return;
     };
@@ -156,7 +150,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                     shade(tier_base(t, tier), shade_level(routed, &thresholds))
                 };
                 spans.push(Span::styled(
-                    tier_symbol(tier).to_string(),
+                    glyphs.glyph(tier, recent < 1.0).to_string(),
                     Style::new().fg(color),
                 ));
                 x += 1;
@@ -173,22 +167,35 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         format!("{shown} of {total} shown"),
         Style::new().fg(t.dim),
     )));
-    lines.push(legend_line(t));
+    lines.push(legend_line(t, glyphs));
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// Legend/caption line mirroring the web hex map encoding.
-fn legend_line(t: &Theme) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            "\u{2588} VRAM  ",
-            Style::new().fg(t.good),
-        ),
-        Span::styled("\u{2593} peer  ", Style::new().fg(t.accent2)),
-        Span::styled("\u{2592} RAM  ", Style::new().fg(t.warn)),
-        Span::styled(
-            "\u{2591} SSD · bright = recent lookups · ember = lookup <1s",
-            Style::new().fg(t.dim),
-        ),
-    ])
+/// Legend/caption line mirroring the web hex map encoding; glyph marks
+/// match the active glyph mode.
+fn legend_line(t: &Theme, glyphs: MapGlyphs) -> Line<'static> {
+    match glyphs {
+        MapGlyphs::Hex => Line::from(vec![
+            Span::styled(
+                "\u{2b22} ember (lookup <1s)  ",
+                Style::new().fg(t.ember),
+            ),
+            Span::styled(
+                "\u{2b21} sampled  ·  bright = recent routed lookups",
+                Style::new().fg(t.dim),
+            ),
+        ]),
+        MapGlyphs::Blocks => Line::from(vec![
+            Span::styled(
+                "\u{2588} VRAM  ",
+                Style::new().fg(t.good),
+            ),
+            Span::styled("\u{2593} peer  ", Style::new().fg(t.accent2)),
+            Span::styled("\u{2592} RAM  ", Style::new().fg(t.warn)),
+            Span::styled(
+                "\u{2591} SSD · bright = recent lookups · ember = lookup <1s",
+                Style::new().fg(t.dim),
+            ),
+        ]),
+    }
 }
