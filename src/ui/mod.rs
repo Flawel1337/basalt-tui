@@ -57,7 +57,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     let chunks = Layout::vertical([
         Constraint::Length(1), // title bar (identity only)
         Constraint::Length(1), // server-stats row (dim, right-aligned)
-        Constraint::Length(3), // pinned hero strip (always visible)
+        Constraint::Length(4), // pinned hero strip (label/value/sub/spark)
         Constraint::Length(1), // tab bar
         Constraint::Min(0),    // content — active drill-down
         Constraint::Length(1), // footer keymap
@@ -101,85 +101,145 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     }
 }
 
-/// Tab bar: the four drill-down tabs with digit prefixes (matching the
-/// `1`–`4` keys); the active tab is highlighted as an accent chip, the
-/// rest stay dim.
+/// Tab bar (mockup `.tabbar`): the four drill-down tabs with digit
+/// prefixes (matching the `1`–`4` keys); the active tab is highlighted
+/// (accent + bold + underline — the mockup's accent border-bottom), the
+/// rest stay dim. Badges ride only where the data exists in state:
+/// request count, GPU count, and the log warn/error count (mockup
+/// `.n` / `.warnbadge` pills). The right edge carries the dimmer
+/// quick-hint pair, dropped first on narrow rows.
 fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let inst = app.active_instance();
+    let warns = app
+        .filtered_log_lines()
+        .iter()
+        .filter(|l| {
+            matches!(
+                l.get("lvl").and_then(|v| v.as_str()),
+                Some("warn") | Some("warning") | Some("error")
+            )
+        })
+        .count();
+    // Per-tab badge: (text, is_warning) — only where state has data.
+    let badges: [(Option<String>, bool); 4] = [
+        (
+            (!inst.requests.is_empty()).then(|| inst.requests.len().to_string()),
+            false,
+        ),
+        (None, false), // Slots: no badge in the mockup.
+        (
+            (!inst.gpus.is_empty()).then(|| inst.gpus.len().to_string()),
+            false,
+        ),
+        ((warns > 0).then(|| format!("{warns}\u{26a0}")), true),
+    ];
     let mut spans = Vec::new();
+    let mut used = 0usize;
     for (i, v) in View::ALL.iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled("  ", Style::new().fg(t.dim)));
+            spans.push(Span::styled("  ", Style::new()));
+            used += 2;
         }
         let active = *v == app.view;
-        let style = if active {
-            Style::new()
-                .fg(t.bg)
-                .bg(t.accent)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(t.dim)
-        };
-        spans.push(Span::styled(format!(" {} {} ", i + 1, v.label()), style));
+        let fg = if active { t.accent } else { t.dim };
+        let mut label_style = Style::new().fg(fg);
+        if active {
+            label_style = label_style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        }
+        let label = format!(" {} {} ", i + 1, v.label());
+        used += label.chars().count();
+        spans.push(Span::styled(label, label_style));
+        if let (Some(b), is_warn) = (&badges[i].0, badges[i].1) {
+            // Pill badge (mockup `.n` / `.warnbadge`): tab-coloured —
+            // warn-yellow for the warning pill — on the dimmer chip bg.
+            let badge_fg = if is_warn { t.warn } else { fg };
+            let badge = format!(" {b} ");
+            used += badge.chars().count();
+            spans.push(Span::styled(badge, Style::new().fg(badge_fg).bg(t.dimmer)));
+        }
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    // Right-aligned quick hints (mockup `.tabbar .right`), dimmer; they
+    // drop in order (refresh first) when the row is narrow.
+    let hints = ["freeze: Space", "refresh: r"];
+    let hint_w: usize = hints.iter().map(|h| h.chars().count()).sum::<usize>() + 2;
+    if area.width as usize >= used + hint_w + 2 {
+        spans.push(Span::styled(
+            " ".repeat(area.width as usize - used - hint_w),
+            Style::new(),
+        ));
+        for (i, h) in hints.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled("  ", Style::new().fg(t.dimmer)));
+            }
+            spans.push(Span::styled(*h, Style::new().fg(t.dimmer)));
+        }
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).block(Block::default().style(Style::new().bg(t.bar))),
+        area,
+    );
 }
 
-/// Title bar: connection dot + brand, instance, endpoint, model,
-/// connection badge, and instance dots (multi-instance). Identity only
-/// — server stats live on the dedicated stats row below.
+/// Title bar (mockup `.titlebar`): brand left — `● basalt-tui` in
+/// accent bold plus a dim `· <instance>` suffix — and the endpoint with
+/// its connection-status dot right, on the darker `bar` band. Identity
+/// only; server stats live on the dedicated stats row below. The
+/// connection state rides the status dot's colour (mockup `.dot`);
+/// multi-instance setups append `· <name> <dot>` pairs to the right
+/// meta, which tail-truncate first on narrow rows.
 fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
-    let (badge, dot, badge_color) = match inst.conn {
-        ConnState::Live => ("LIVE", "\u{25cf}", t.good),
-        ConnState::Offline => ("OFFLINE", "\u{25cb}", t.bad),
-        ConnState::Unauthorized => ("UNAUTH", "\u{25cb}", t.warn),
-        ConnState::Unknown => ("...", "\u{25cb}", t.dim),
+    let (dot, dot_color) = match inst.conn {
+        ConnState::Live => ("\u{25cf}", t.good),
+        ConnState::Offline => ("\u{25cb}", t.bad),
+        ConnState::Unauthorized => ("\u{25cb}", t.warn),
+        ConnState::Unknown => ("\u{25cb}", t.dim),
     };
-    let mut spans = vec![
-        Span::styled(format!(" {dot} "), Style::new().fg(badge_color)),
+    // Left: accent brand + dim instance suffix (mockup `.brand` + `.mut`).
+    let brand = "\u{25cf} basalt-tui";
+    let suffix = format!(" \u{00b7} {}", inst.name);
+    let left_w = brand.chars().count() + suffix.chars().count();
+    // Right: endpoint + status dot (mockup `.meta` + `.dot`); the other
+    // instances' name+dot pairs append after the endpoint and drop
+    // first (tail-truncated) when the row is narrow.
+    let mut meta = inst.url.to_string();
+    if app.instances.len() > 1 {
+        for (i, other) in app.instances.iter().enumerate() {
+            if i == app.active {
+                continue;
+            }
+            let odot = if other.conn == ConnState::Live {
+                "\u{25cf}"
+            } else {
+                "\u{25cb}"
+            };
+            meta.push_str(&format!(" \u{00b7} {} {odot}", other.name));
+        }
+    }
+    let width = area.width as usize;
+    // Reserve " <dot>" after the meta so the status dot never clips.
+    let meta_avail = width.saturating_sub(left_w + 3);
+    let meta: String = meta.chars().take(meta_avail).collect();
+    let gap = width
+        .saturating_sub(left_w + meta.chars().count() + 2)
+        .max(1);
+    let spans = vec![
         Span::styled(
-            " basalt-tui ",
-            Style::new()
-                .fg(t.bg)
-                .bg(t.accent)
-                .add_modifier(Modifier::BOLD),
+            brand,
+            Style::new().fg(t.accent).add_modifier(Modifier::BOLD),
         ),
+        Span::styled(suffix, Style::new().fg(t.dim)),
+        Span::styled(" ".repeat(gap), Style::new()),
+        Span::styled(meta, Style::new().fg(t.dim)),
         Span::styled(
-            format!(" {} ", inst.name),
-            Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                "— {} — {} ",
-                inst.url,
-                inst.model.as_deref().unwrap_or("...")
-            ),
-            Style::new().fg(t.dim),
-        ),
-        Span::styled(
-            format!(" [{}] ", badge),
-            Style::new().fg(badge_color).add_modifier(Modifier::BOLD),
+            format!(" {dot}"),
+            Style::new().fg(dot_color).add_modifier(Modifier::BOLD),
         ),
     ];
-    // Instance dots (multi-instance setups only).
-    if app.instances.len() > 1 {
-        spans.extend(app.instances.iter().enumerate().map(|(i, inst)| {
-            let active = i == app.active;
-            let dot = match inst.conn {
-                ConnState::Live => "\u{25cf}",
-                _ => "\u{25cb}",
-            };
-            Span::styled(
-                format!(" {}{dot} ", inst.name),
-                if active {
-                    Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::new().fg(t.dim)
-                },
-            )
-        }));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).block(Block::default().style(Style::new().bg(t.bar))),
+        area,
+    );
 }
 
 /// Server-stats row: dim, right-aligned, directly beneath the title row.
@@ -253,24 +313,22 @@ fn stats_row(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     );
 }
 
-/// Footer keymap: context-sensitive — global keys (persist across every
-/// tab) + tab-local hints. Hints drop in priority order until the row
-/// fits the area; the help overlay (`?`) carries the full list.
+/// Footer keymap strip (mockup `.footer`): accent key + dim description
+/// pairs separated by dimmer dots, on the darker `bar` band. Hints drop
+/// in priority order until the row fits the area; the help overlay (`?`)
+/// carries the full list.
 fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let _ = app;
-    // Priority order: navigation + quit first, details later.
+    // Mockup order; priority drops from the tail on narrow rows.
     let hints: Vec<(&str, &str)> = vec![
+        ("1-4", "view"),
         ("Tab", "instance"),
-        ("1-4", "tabs"),
-        ("^C", "quit"),
-        ("/", "filter"),
-        ("Space", "freeze"),
-        ("r", "refresh"),
-        ("u", "model"),
+        ("u", "unload/load"),
         ("x", "evict"),
-        ("t", "theme"),
         ("b", "browser"),
+        ("Space", "freeze"),
         ("?", "help"),
+        ("q", "quit"),
     ];
     const SEP_W: usize = 3; // " \u{00b7} "
     let mut total = 0usize;
@@ -282,7 +340,7 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             break;
         }
         if i > 0 {
-            spans.push(Span::styled(" \u{00b7} ", Style::new().fg(t.dim)));
+            spans.push(Span::styled(" \u{00b7} ", Style::new().fg(t.dimmer)));
         }
         spans.push(Span::styled(
             *k,
@@ -291,7 +349,10 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         spans.push(Span::styled(format!(" {v}"), Style::new().fg(t.dim)));
         total = need;
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).block(Block::default().style(Style::new().bg(t.bar))),
+        area,
+    );
 }
 
 fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
