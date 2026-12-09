@@ -1125,10 +1125,13 @@ fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
 #[test]
 fn requests_table_width_tiers() {
     let mut app = twelve_requests_app();
-    // r6: the full mock column set (# / Model / Prompt / Compl / Total /
-    // Decode / TTFT / Status) renders from 80-col terminals up — MODEL
-    // flexes with the available width instead of dropping, so the
-    // numeric columns stay put and the mock set survives every tier.
+    // r7: the full mock column set (# / Model / Endpoint / Prompt / Compl /
+    // Total / Decode / TTFT / Status) renders from 100-col terminals up —
+    // MODEL flexes with the available width instead of dropping, and the
+    // Endpoint column goes full-width at 124+ (inner >= 120, the owner's
+    // width), ellipsizes at 100-123, and drops only at 80 where the width
+    // genuinely cannot carry it (the endpoint stays visible in the Last
+    // request panel at every tier).
     for cols in [140usize, 120, 100, 80] {
         let buf = render(&mut app, cols as u16, 34);
         let lines = buf_rows(&buf, cols as u16);
@@ -1136,12 +1139,22 @@ fn requests_table_width_tiers() {
             .iter()
             .find(|l| l.contains("MODEL"))
             .unwrap_or_else(|| panic!("{cols} cols: header row missing"));
-        for col in [
-            "#", "MODEL", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
-        ] {
+        let with_endpoint = cols >= 100;
+        let mut expect = vec!["#", "MODEL"];
+        if with_endpoint {
+            expect.push("ENDPOINT");
+        }
+        expect.extend(["PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS"]);
+        for col in expect.clone() {
             assert!(
                 header.contains(col),
                 "{cols} cols missing {col}: {header:?}"
+            );
+        }
+        if !with_endpoint {
+            assert!(
+                !header.contains("ENDPOINT"),
+                "{cols} cols: endpoint must drop at narrow widths: {header:?}"
             );
         }
         let row = lines
@@ -1156,12 +1169,41 @@ fn requests_table_width_tiers() {
                 "{cols} cols: value {val:?} missing: {row:?}"
             );
         }
-        // MODEL flex: PROMPT starts right after the flexed model
-        // column — inner col 7 + 1 + model_w + 1, model_w = inner - 61
-        // (fixed block 54 + 7 spacing cols), inner = cols - 4.
+        // r7: the endpoint rides after MODEL — full path at 124+,
+        // ellipsized at 100-123, absent from the row at 80.
+        if cols >= 124 {
+            assert!(
+                row.contains("/v1/chat/completions"),
+                "{cols} cols: full endpoint missing: {row:?}"
+            );
+        } else if with_endpoint {
+            assert!(
+                row.contains('\u{2026}'),
+                "{cols} cols: ellipsized endpoint missing: {row:?}"
+            );
+        } else {
+            assert!(
+                !row.contains("/v1/chat"),
+                "{cols} cols: endpoint must not render when dropped: {row:?}"
+            );
+        }
+        // MODEL flex: PROMPT starts right after the flexed model column
+        // (plus the endpoint block when present) — model_w = inner -
+        // (fixed block + spacing), inner = cols - 4.
         let inner = cols - 4;
-        let model_w = inner.saturating_sub(61).max(15);
-        let prompt_at = model_w + 9;
+        let (fixed, ep_w) = if cols >= 124 {
+            (82, 28)
+        } else if with_endpoint {
+            (68, 14)
+        } else {
+            (54, 0)
+        };
+        let model_w = inner.saturating_sub(fixed + expect.len() - 1).max(15);
+        let prompt_at = if with_endpoint {
+            model_w + ep_w + 10
+        } else {
+            model_w + 9
+        };
         assert!(
             numeric_block_starts_at(header, prompt_at),
             "{cols} cols: PROMPT column must start at inner col {prompt_at}: {header:?}"
@@ -1169,9 +1211,9 @@ fn requests_table_width_tiers() {
     }
 }
 
-/// r6: the endpoint rides the Last request panel (the table's MODEL
-/// column flexes instead of carrying paths) — a long path there
-/// truncates with an ellipsis.
+/// r7: the endpoint rides both the table's ENDPOINT column (100+ cols)
+/// and the Last request panel — a long path there truncates with an
+/// ellipsis.
 #[test]
 fn endpoint_truncates_with_ellipsis() {
     let mut app = twelve_requests_app();
@@ -1411,6 +1453,123 @@ fn requests_full_height_fill_and_cap() {
         capped.active_instance().requests.len(),
         basalt_tui::state::MAX_RETAINED_REQUESTS,
         "retained requests must respect the RAM cap"
+    );
+}
+
+/// r7: apply_metrics accumulates across polls — the engine serves only
+/// the most recent ~12 requests per poll, so two polls with different
+/// sets must both survive (deduped by id, newest first), and the
+/// full-height scroll window then operates against the accumulated
+/// buffer under the RAM cap.
+#[test]
+fn requests_accumulate_across_polls_and_scroll() {
+    let mut app = App::new(vec![Instance::new("acc", "http://acc.invalid")]);
+    // Poll 1: five requests (newest first, as `/metrics` serves them).
+    let poll1: Vec<serde_json::Value> = (0..5)
+        .rev()
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("req-{i}"),
+                "path": "/v1/chat/completions",
+                "prompt_tokens": 100 + i,
+                "output_tokens": 10,
+            })
+        })
+        .collect();
+    app.apply_metrics(0, &serde_json::json!({ "requests": poll1 }));
+    assert_eq!(app.active_instance().requests.len(), 5);
+    // Poll 2: twelve requests, overlapping poll 1 (req-3/req-4 repeat).
+    let poll2: Vec<serde_json::Value> = (3..15)
+        .rev()
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("req-{i}"),
+                "path": "/v1/completions",
+                "prompt_tokens": 200 + i,
+                "output_tokens": 20,
+            })
+        })
+        .collect();
+    app.apply_metrics(0, &serde_json::json!({ "requests": poll2 }));
+    // 15 unique requests retained — far beyond one poll's ~12.
+    let ids: Vec<String> = app
+        .active_instance()
+        .requests
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 15, "accumulated history must exceed one poll");
+    assert_eq!(
+        ids.first().map(String::as_str),
+        Some("req-14"),
+        "newest first"
+    );
+    assert_eq!(ids.last().map(String::as_str), Some("req-0"), "oldest last");
+    // Dedupe: every id appears exactly once.
+    let mut sorted = ids.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 15, "duplicate ids must be merged");
+    // The repeated id keeps the NEWEST copy (poll-2 data).
+    let r4 = app
+        .active_instance()
+        .requests
+        .iter()
+        .find(|r| r.id == "req-4")
+        .unwrap();
+    assert_eq!(
+        r4.prompt_tokens,
+        Some(204),
+        "dedupe must keep the newest copy"
+    );
+    // The scroll window operates against the accumulated buffer:
+    // 120x60 => viewport 40 rows, all 15 accumulated requests fit.
+    let buf = render(&mut app, 120, 60);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("RECENT REQUESTS — 1–15 of 15"),
+        "accumulated window title missing: {text}"
+    );
+    for i in 0..15 {
+        assert!(
+            text.contains(&format!("req-{i}")),
+            "req-{i} missing from the accumulated table"
+        );
+    }
+    // Scroll/cap against the accumulated buffer: a third poll pushes
+    // past the viewport and the cap, and the window stays clamped.
+    let poll3: Vec<serde_json::Value> = (15..620)
+        .rev()
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("req-{i}"),
+                "path": "/v1/chat/completions",
+                "prompt_tokens": 300 + i,
+                "output_tokens": 30,
+            })
+        })
+        .collect();
+    app.apply_metrics(0, &serde_json::json!({ "requests": poll3 }));
+    let total = app.active_instance().requests.len();
+    assert_eq!(
+        total,
+        basalt_tui::state::MAX_RETAINED_REQUESTS,
+        "accumulation must stay capped at MAX_RETAINED_REQUESTS"
+    );
+    let buf = render(&mut app, 120, 60);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains(&format!("RECENT REQUESTS — 1–40 of {total} · ↑/↓ scroll")),
+        "scroll window must operate on the accumulated buffer: {text}"
+    );
+    app.scroll_requests_bottom();
+    let buf = render(&mut app, 120, 60);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains(&format!(
+            "RECENT REQUESTS — 461–{total} of {total} · ↑/↓ scroll"
+        )),
+        "bottom window must clamp to the accumulated buffer: {text}"
     );
 }
 
