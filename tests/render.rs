@@ -969,7 +969,7 @@ fn pct_end_col(line: &str) -> Option<usize> {
 
 #[test]
 fn slots_fixed_grid_columns() {
-    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 80: full grid
+    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 54: full grid
     let lines = buf_rows(&buf, 90);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
@@ -999,14 +999,28 @@ fn slots_fixed_grid_columns() {
 
 #[test]
 fn slots_narrow_tiers() {
-    // Middle tier: <80 inner cols drop ctx first; bar + label + state +
-    // pct survive (3+8+20+7 = 38 fits exactly at inner 38).
-    let buf = render_slots(40, &two_slot_fixture());
-    let lines = buf_rows(&buf, 40);
+    // Full tier: >=54 inner cols show the aligned ctx column; bar + label
+    // + state + pct + ctx all survive (3+8+20+7+4+10 = 52 fits at inner 62).
+    let buf = render_slots(64, &two_slot_fixture());
+    let lines = buf_rows(&buf, 64);
+    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
+    assert!(s0.contains('['), "meter survives full tier");
+    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=54)");
+    assert!(s0.contains('%'), "pct survives full tier");
+    assert!(s0.contains("idle"), "state survives full tier");
+    // surviving columns keep constant starts across slots
+    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in full tier");
+    assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
+    assert_eq!(pct_end_col(s0), Some(38 + 1), "pct band constant in full tier");
+    // Middle tier: <54 inner cols drop ctx first; bar + label + state +
+    // pct survive (3+8+20+7 = 38 min fits at inner 48).
+    let buf = render_slots(50, &two_slot_fixture()); // inner 48
+    let lines = buf_rows(&buf, 50);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     assert!(s0.contains('['), "meter survives narrow");
-    assert!(!s0.contains("ctx"), "ctx drops first under 80 inner cols");
+    assert!(!s0.contains("ctx"), "ctx drops first under 54 inner cols");
     assert!(s0.contains('%'), "pct survives middle tier");
     assert!(s0.contains("idle"), "state survives narrow");
     // surviving columns keep constant starts across slots
