@@ -294,3 +294,39 @@ Wireframe:
 | idle · 3,511 req · 311,484,456 prompt · 5,510,612 cache · up 4.0 d |
 | Tab instance · u model · x evict · b browser · ... · q quit        |
 ```
+
+### v7 — hardware panel merged rows (owner-approved direction C, 2026-12-09)
+
+Owner picked direction C (meter + sparkline merged per row) with two refinements:
+values aligned in one fixed column, and the space between value and unit removed.
+
+1. **Row grammar (fixed columns):** `LABEL(6) │ cube meter(14, ▰/▱) │ sparkline(10,
+   ramp chars over the ring buffer) │ value column`. Rows: GPU0 (util %, temp,
+   power), VRAM, CPU, RAM. The separate history section and the blank-row spacing
+   from v5/v6 are removed — history lives inline next to each gauge.
+2. **Value column:** the value group starts at a FIXED column on every row (wide
+   mode ≥100 inner cols: start col 34; narrow mode <100: sparkline drops out and
+   the value column starts at col 24, direction-A fallback). Meter and sparkline
+   widths are constant so the value column never shifts. Inline sparklines scale
+   to the recent-window max; the v5/v6 `max NNN` horizon labels are dropped in
+   merged rows (the value column already carries the current value).
+3. **Tight units (supersedes the v4 spaced-unit rule):** `NN°C`, `N / NW` style
+   power `26 / 360W`, memory `14.8 / 15.9GiB`; percent unchanged (`2%`). The
+   formatter set is global — hero tiles and every other view use the tight forms.
+4. **Panel budget:** zone shrinks to ~8 rows (title + 4 gauge rows + conditional
+   PCIe row); the freed rows flow to the RECENT REQUESTS filler zone (v6 rule).
+5. **Colours unchanged:** percent green, temp blue, power cyan, memory violet.
+6. **Tests:** render tests assert the fixed value-column start across all rows in
+   both width modes, tight unit strings (`°C`/`W`/`GiB` without space), sparkline
+   present ≥100 cols and absent <100, and the ~8-row panel budget; existing tests
+   updated where v4/v5 spacing assumptions change.
+7. Keys, data flow, other panels unchanged.
+
+Wireframe:
+```
+| HARDWARE                                                                   |
+|  GPU0  ▰▰▰▰▰▰▰▱▱▱▱▱▱  ▁▂▄▆▂▁▂▄▆   2%  44°C  26 / 360W                     |
+|  VRAM  ▰▰▰▰▰▰▰▰▰▱▱▱▱  ▁▁▃▃▁▁▂▂   14.8 / 15.9GiB                           |
+|  CPU   ▰▰▰▰▰▱▱▱▱▱▱▱▱  ▁▁▂▁▁▁▂▃▂   1%                                      |
+|  RAM   ▰▰▰▰▰▰▰▰▰▰▱▱▱  ▃▂▂▁▂▃▅▂▁  35.1 / 62.7GiB                           |
+```
