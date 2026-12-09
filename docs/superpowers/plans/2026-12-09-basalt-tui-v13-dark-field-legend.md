@@ -70,6 +70,15 @@ fn experts_map_dot_legend() {
 - [ ] **Step 4: Run to verify pass** — Expected: PASS.
 - [ ] **Step 5: Commit** — `feat: experts map dot-marker legend`
 
+### Task 1b: Bigger glyphs + contiguous rows (owner add-on)
+
+- Field glyphs: FILLED hexagon ⬢ in dim tier hue (idle cells); ember tiles keep
+  ⬢ on ember bg. Grid rows contiguous: no blank spacer rows between map rows.
+- Test: `experts_map_glyph_size_rows` — field cells carry '⬢' symbol; no blank
+  row between any two adjacent grid rows (consecutive non-empty glyph rows);
+  coverage cap 3-8 unchanged.
+- Commit: `feat: filled-hex glyphs + contiguous map rows`
+
 ### Task 3: Full verification
 
 - [ ] **Step 1:** detached `cargo test` RC=0 (all suites incl. new tests).
