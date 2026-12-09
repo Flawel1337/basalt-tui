@@ -1,0 +1,83 @@
+# basalt-tui
+
+Terminal dashboard for [Basalt](https://github.com/jesdga95/basalt) inference servers —
+watch decode/prefill throughput, slot context fill, expert routing, hardware load and
+recent requests from a single terminal.
+
+![basalt-tui — idle overview](docs/screenshots/overview-idle.png)
+![basalt-tui — generating overview](docs/screenshots/overview-generating.png)
+
+## Features
+
+- **Multi-instance** — monitor several Basalt servers, switch with `Tab`
+- **Live metrics** — decode/prefill tok/s with sparklines, VRAM/PCIe/RAM splits, GPU temp/power/util
+- **Experts map** — per-expert routing heatmap (VRAM / peer / RAM / SSD tiers) with hot-expert markers
+- **Views** — overview, recent requests (filterable with `/`), per-slot context + draft stats, hardware, live logs (`l`)
+- **Light actions** — unload/load model (`u`), evict conversation cache (`x`), open the instance URL in a browser (`b`)
+- **Themes** — cycle palettes with `t` (dark strata-green default plus alternates)
+
+## Build from source
+
+Requires Rust 1.85+ (edition 2024).
+
+```bash
+git clone https://github.com/Flawel1337/basalt-tui.git
+cd basalt-tui
+cargo build --release
+# binary: target/release/basalt-tui
+```
+
+Development loop:
+
+```bash
+cargo run                                       # run against configured instances
+cargo test                                      # unit + render tests
+cargo fmt --all && cargo clippy --all-targets   # what CI checks
+```
+
+## Configuration
+
+Config lives at `~/.config/basalt-tui/config.toml`:
+
+```toml
+map_glyphs = "hex"   # "hex" (default) or "blocks"
+
+[[instances]]
+name = "desktop"
+url = "http://127.0.0.1:8080"
+key = "file:~/.config/basalt/api-key"   # file:PATH, env:NAME, or a literal
+```
+
+API keys are never printed. CLI overrides:
+
+| Flag | Meaning |
+| --- | --- |
+| `--url` | monitor a single URL instead of the config |
+| `--key-file` | path to an API key file |
+| `--interval` | poll interval in seconds (active instance) |
+| `--config` | alternate config path |
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `S-Tab` | switch instance |
+| `u` | unload or load model |
+| `x` | evict conversation cache |
+| `b` | open instance URL in browser |
+| `Space` | freeze rendering (keeps collecting) |
+| `r` | force refresh |
+| `t` | cycle theme |
+| `l` | toggle the logs panel |
+| `w` | logs: warnings-only (while panel open) |
+| `/` | filter requests by text |
+| `?` | toggle help |
+| `q` / `Ctrl+C` | quit |
+
+## Contributing
+
+Fork → branch → PR. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
