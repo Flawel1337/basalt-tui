@@ -1,16 +1,19 @@
-//! HARDWARE panel (v2 row 2, right): v7 merged rows.
+//! HARDWARE tab (r3): full-width GPU detail panel (flexes), CPU +
+//! Memory panels side by side, experts mosaic below (drawn by the
+//! content band in `ui::mod`).
 //!
-//! One row per metric: fixed-width label (6) | discrete cube meter
-//! (filled `\u{25b0}` vs unfilled `\u{25b1}`, 14 wide) | inline ramp
-//! sparkline (10 wide, wide mode only) | colour-coded values in a FIXED
-//! value column (start col 34 wide / 24 narrow, spark dropped narrow).
-//! History lives inline next to each gauge — no separate history
-//! section, no blank-row spacing. A conditional PCIe row closes the
-//! panel (trim first when tight).
+//! GPU panel: one row per metric — fixed-width label (6) | discrete
+//! cube meter (filled `\u{25b0}` vs unfilled `\u{25b1}`, 14 wide) |
+//! inline ramp sparkline (10 wide, wide mode only) | colour-coded
+//! values in a FIXED value column (start col 34 wide / 24 narrow,
+//! spark dropped narrow). History lives inline next to each gauge —
+//! no separate history section, no blank-row spacing. A conditional
+//! PCIe row closes the panel (trim first when tight). The side
+//! panels reuse the meter grammar at panel scale.
 
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Layout, Rect},
     style::{Color, Style},
     text::{Line, Span},
     widgets::Paragraph,
@@ -41,12 +44,10 @@ const WIDE_INNER: u16 = 100;
 /// trim order keys off the panel's own inner height — PCIe detail first,
 /// then gauge rows from the bottom.
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16) {
+    // r3: full-width GPU detail panel (the CPU/Memory side panels and
+    // the experts mosaic are composed by the content band in ui::mod).
     f.render_widget(
-        widgets::panel(
-            "HARDWARE",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent2),
-        ),
+        widgets::panel("GPU", Style::new().fg(t.panel), Style::new().fg(t.accent2)),
         area,
     );
     let inner = crate::ui::inner(area);
@@ -67,31 +68,11 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16
 
     // v7 merged rows: one row per metric family, history inline next to
     // the gauge. Rows stack directly — no blank-line or group spacing.
+    // r3: the GPU panel carries the GPU rows only; CPU/Memory live in
+    // the side panels (render_side_panels).
     let mut rows: Vec<Line> = Vec::new();
     for g in inst.gpus.iter().take(4) {
         rows.extend(gpu_rows(g, &app.rings, t, wide));
-    }
-    if let Some(c) = inst.cpu_util {
-        rows.push(hardware_row(
-            "CPU",
-            c / 100.0,
-            Some(&app.rings.cpu_util.values()),
-            vec![(format::percent(c), t.accent)],
-            t,
-            wide,
-        ));
-    }
-    if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total)
-        && tt > 0.0
-    {
-        rows.push(hardware_row(
-            "RAM",
-            u / tt,
-            Some(&app.rings.ram_util.values()),
-            vec![(format::mem(Some(u), Some(tt)), t.mem)],
-            t,
-            wide,
-        ));
     }
     // Conditional PCIe text rows at the panel bottom (trim first when
     // the panel is too short).
@@ -238,6 +219,99 @@ fn pcie_detail_rows(g: &GpuInfo, t: &Theme) -> Vec<Line<'static>> {
     rows
 }
 
+/// r3 middle band: CPU + Memory panels side by side (1-col gutter).
+/// Each panel: label + value row, full-width cube meter, detail row.
+pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let split = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(1), // gutter
+        Constraint::Min(0),
+    ])
+    .split(area);
+    let inst = app.active_instance();
+    render_side_panel(
+        split[0],
+        f,
+        t,
+        SidePanel {
+            title: "CPU",
+            meter_label: "utilization",
+            frac: inst.cpu_util.map(|c| c / 100.0),
+            value: inst
+                .cpu_util
+                .map(format::percent)
+                .unwrap_or_else(|| "\u{2014}".into()),
+            color: t.accent,
+            detail: "host cores",
+        },
+    );
+    let mem_frac = match (inst.ram_used, inst.ram_total) {
+        (Some(u), Some(tt)) if tt > 0.0 => Some(u / tt),
+        _ => None,
+    };
+    render_side_panel(
+        split[2],
+        f,
+        t,
+        SidePanel {
+            title: "Memory",
+            meter_label: "used",
+            frac: mem_frac,
+            value: format::mem(inst.ram_used, inst.ram_total),
+            color: t.mem,
+            detail: "host RAM",
+        },
+    );
+}
+
+/// r3 side-panel spec: title, meter label, fill fraction, value, value
+/// colour, and the dim detail row.
+struct SidePanel<'a> {
+    title: &'a str,
+    meter_label: &'a str,
+    frac: Option<f64>,
+    value: String,
+    color: Color,
+    detail: &'a str,
+}
+
+/// One side panel (CPU or Memory): label + right-aligned value, cube
+/// meter, dim detail row.
+fn render_side_panel(area: Rect, f: &mut Frame, t: &Theme, spec: SidePanel) {
+    f.render_widget(
+        widgets::panel(
+            spec.title,
+            Style::new().fg(t.panel),
+            Style::new().fg(t.accent2),
+        ),
+        area,
+    );
+    let inner = crate::ui::inner(area);
+    let label_text = format!(" {}", spec.meter_label);
+    let pad = (inner.width as usize).saturating_sub(label_text.chars().count());
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(label_text, Style::new().fg(t.dim)),
+            Span::styled(format!("{:>pad$}", spec.value), Style::new().fg(spec.color)),
+        ]),
+        Line::from(Span::styled(
+            format!(
+                " {}",
+                widgets::segment_meter(
+                    spec.frac.unwrap_or(0.0),
+                    inner.width.saturating_sub(2) as usize
+                )
+            ),
+            Style::new().fg(spec.color),
+        )),
+        Line::from(Span::styled(
+            format!(" {}", spec.detail),
+            Style::new().fg(t.dim),
+        )),
+    ];
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,15 +367,38 @@ mod tests {
         (text, colors)
     }
 
+    /// Render the CPU/Memory side band into a TestBackend.
+    fn render_side(app: &App, width: u16, height: u16) -> (String, Vec<Vec<Color>>) {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = ratatui::layout::Rect::new(0, 0, width, height);
+                hardware::render_side_panels(app, area, f, theme::theme(0));
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let text: String = buf
+            .content()
+            .chunks(width as usize)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect::<Vec<String>>()
+            .join("\n");
+        let colors: Vec<Vec<Color>> = buf
+            .content()
+            .chunks(width as usize)
+            .map(|row| row.iter().map(|c| c.fg).collect())
+            .collect();
+        (text, colors)
+    }
+
     #[test]
     fn hardware_merged_rows_cube_meters_tight_values() {
         let app = sample_app();
         let (text, _) = render_panel(&app, 80, 14);
-        // v7 row structure: label(6) | cube meter | values, tight units.
+        // r3: the GPU panel carries the per-GPU rows; CPU/Memory live in
+        // the side panels (render_side_panels).
         assert!(text.contains("GPU0"), "missing GPU row label: {text:?}");
         assert!(text.contains("VRAM"), "missing VRAM row label: {text:?}");
-        assert!(text.contains("CPU"), "missing CPU row label: {text:?}");
-        assert!(text.contains("RAM"), "missing RAM row label: {text:?}");
         // Discrete cube meters (filled vs unfilled squares).
         assert!(text.contains('\u{25b0}'), "missing filled cubes: {text:?}");
         assert!(
@@ -316,13 +413,18 @@ mod tests {
             text.contains("14.8 / 15.9GiB"),
             "missing VRAM pair: {text:?}"
         );
-        assert!(
-            text.contains("34.4 / 62.7GiB"),
-            "missing RAM pair: {text:?}"
-        );
         // No spaced-unit leftovers.
         assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
         assert!(!text.contains(" W\u{a0}"), "spaced power leaked: {text:?}");
+        // The side panels render CPU + Memory with their values.
+        let (side, _) = render_side(&app, 120, 5);
+        assert!(side.contains("CPU"), "missing CPU panel: {side:?}");
+        assert!(side.contains("Memory"), "missing Memory panel: {side:?}");
+        assert!(
+            side.contains("34.4 / 62.7GiB"),
+            "missing RAM pair in Memory panel: {side:?}"
+        );
+        assert!(side.contains("1%"), "missing CPU util value: {side:?}");
     }
 
     #[test]
@@ -352,10 +454,6 @@ mod tests {
             !is_blank(lines[at("VRAM") + 1]),
             "blank spacing leaked: {text:?}"
         );
-        assert!(
-            lines[at("VRAM") + 1].contains("CPU"),
-            "CPU row missing: {text:?}"
-        );
     }
 
     #[test]
@@ -375,7 +473,7 @@ mod tests {
                 );
             }
             // Every gauge row carries its values at the fixed column.
-            for label in ["GPU0", "VRAM", "CPU", "RAM"] {
+            for label in ["GPU0", "VRAM"] {
                 if let Some(line) = text.lines().find(|l| l.contains(label)) {
                     let cols: Vec<char> = line.chars().collect();
                     let off = usize::from(cols.first() == Some(&'\u{2502}'));
@@ -433,10 +531,10 @@ mod tests {
         // v7: no blanks to collapse — short panels trim PCIe detail
         // first, then gauge rows from the bottom (GPU0 priority).
         let app = sample_app();
-        // Height 8 -> inner 6: GPU0 + VRAM + CPU + RAM + 2 PCIe rows fit.
+        // Height 8 -> inner 6: GPU0 + VRAM + 2 PCIe rows fit.
         let (text, _) = render_panel(&app, 80, 8);
         assert!(text.contains("GPU0"), "tight: GPU row lost: {text:?}");
-        assert!(text.contains("RAM"), "tight: RAM row lost: {text:?}");
+        assert!(text.contains("VRAM"), "tight: VRAM row lost: {text:?}");
         // Height 5 -> inner 3: only the first gauges survive, no panic.
         let (text2, _) = render_panel(&app, 80, 5);
         assert!(

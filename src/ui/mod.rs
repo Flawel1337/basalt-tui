@@ -19,7 +19,7 @@ pub use theme::{THEME_COUNT, Theme};
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
@@ -37,9 +37,9 @@ pub fn inner(area: Rect) -> Rect {
     }
 }
 
-/// Persistent chrome: title bar → pinned hero strip → tab bar →
-/// active tab's content → footer keymap. The hero never changes as
-/// tabs flip; only the content band switches.
+/// Persistent chrome: title bar → server-stats row → pinned hero
+/// strip → tab bar → active tab's content → footer keymap. The hero
+/// never changes as tabs flip; only the content band switches.
 pub fn draw(app: &App, f: &mut Frame) {
     let t = theme::theme(app.theme_idx);
     let root = f.area();
@@ -55,7 +55,8 @@ pub fn draw(app: &App, f: &mut Frame) {
 
     let area = inner(root);
     let chunks = Layout::vertical([
-        Constraint::Length(1), // title bar
+        Constraint::Length(1), // title bar (identity only)
+        Constraint::Length(1), // server-stats row (dim, right-aligned)
         Constraint::Length(3), // pinned hero strip (always visible)
         Constraint::Length(1), // tab bar
         Constraint::Min(0),    // content — active drill-down
@@ -64,10 +65,11 @@ pub fn draw(app: &App, f: &mut Frame) {
     .split(area);
 
     title_bar(app, chunks[0], f, t);
-    overview::render_hero(app, chunks[1], f, t);
-    render_tab_bar(app, chunks[2], f, t);
-    render_content(app, chunks[3], f, t);
-    footer(app, chunks[4], f, t);
+    stats_row(app, chunks[1], f, t);
+    overview::render_hero(app, chunks[2], f, t);
+    render_tab_bar(app, chunks[3], f, t);
+    render_content(app, chunks[4], f, t);
+    footer(app, chunks[5], f, t);
 
     if app.help {
         help(app, root, f, t);
@@ -80,14 +82,20 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         View::Requests => requests::render(app, area, f, t),
         View::Slots => slots::render(app, area, f, t),
         View::Hardware => {
-            // Hardware tab: gauge panel above, experts mosaic below.
-            // The mosaic floor (7) keeps border + legend + caption + a
-            // 3-row grid; the gauges keep at least half the band.
+            // Hardware tab: full-width GPU panel (flexes), CPU + Memory
+            // side panels (1-col gutter), experts mosaic below. The
+            // mosaic floor (7) keeps border + legend + caption + a
+            // 3-row grid; the side panels fit their content rows.
             let map_h = (area.height / 3).clamp(7, 12).min((area.height / 2).max(4));
-            let split =
-                Layout::vertical([Constraint::Min(0), Constraint::Length(map_h)]).split(area);
+            let split = Layout::vertical([
+                Constraint::Min(0),
+                Constraint::Length(5),
+                Constraint::Length(map_h),
+            ])
+            .split(area);
             hardware::render(app, split[0], f, t, split[0].height);
-            experts_map::render(app, split[1], f, t);
+            hardware::render_side_panels(app, split[1], f, t);
+            experts_map::render(app, split[2], f, t);
         }
         View::Logs => logs::render(app, area, f, t),
     }
@@ -117,8 +125,8 @@ fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 }
 
 /// Title bar: connection dot + brand, instance, endpoint, model,
-/// connection badge, instance dots (multi-instance), frozen marker,
-/// and the transient status/detail/totals suffix (else the theme name).
+/// connection badge, and instance dots (multi-instance). Identity only
+/// — server stats live on the dedicated stats row below.
 fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let (badge, dot, badge_color) = match inst.conn {
@@ -171,43 +179,78 @@ fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             )
         }));
     }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Server-stats row: dim, right-aligned, directly beneath the title row.
+/// Lifetime totals render as segments (`state · N req · … prompt ·
+/// … cache · up …`); when the row is too narrow the oldest (leftmost)
+/// segments drop first — graceful truncation, never a hard clip. A
+/// transient status or instance detail wins when present; the frozen
+/// marker prefixes whatever the row carries.
+fn stats_row(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let inst = app.active_instance();
+    let width = area.width as usize;
+    let mut spans: Vec<Span> = Vec::new();
     if app.frozen {
         spans.push(Span::styled(
             " [FROZEN] ",
             Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
         ));
     }
-    // Suffix: transient status/detail, else lifetime totals, else theme.
+    // Priority: transient status > instance detail > lifetime totals > theme.
     if let Some(s) = &app.status {
+        let avail = width.saturating_sub(if app.frozen { 9 } else { 0 });
         spans.push(Span::styled(
-            format!(" {s} "),
+            format!("{} ", widgets::truncate_pad(s, avail)),
             Style::new().fg(t.good).add_modifier(Modifier::BOLD),
         ));
     } else if let Some(d) = &inst.detail {
-        spans.push(Span::styled(format!(" {d} "), Style::new().fg(t.warn)));
+        let avail = width.saturating_sub(if app.frozen { 9 } else { 0 });
+        spans.push(Span::styled(
+            format!("{} ", widgets::truncate_pad(d, avail)),
+            Style::new().fg(t.warn),
+        ));
     } else if let Some(tot) = &inst.totals {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        spans.push(Span::styled(
+        let segments = [
+            inst.live_state.as_deref().unwrap_or("\u{2014}").to_string(),
+            format!("{} req", crate::format::count(tot.requests as i64)),
+            format!("{} prompt", crate::format::tok_s(Some(tot.prompt as f64))),
+            format!("{} cache", crate::format::tok_s(Some(tot.written as f64))),
             format!(
-                " {} · {} req · {} prompt · {} cache · up {} ",
-                inst.live_state.as_deref().unwrap_or("\u{2014}"),
-                crate::format::count(tot.requests as i64),
-                crate::format::tok_s(Some(tot.prompt as f64)),
-                crate::format::tok_s(Some(tot.written as f64)),
-                crate::format::duration(now.saturating_sub(tot.since) as f64),
+                "up {}",
+                crate::format::duration(now.saturating_sub(tot.since) as f64)
             ),
-            Style::new().fg(t.fg),
+        ];
+        // Graceful truncation: drop the oldest (leftmost) segments first.
+        let mut kept: Vec<String> = segments.to_vec();
+        while kept.len() > 1 {
+            let w: usize = kept.iter().map(|s| s.chars().count()).sum::<usize>()
+                + 3 * (kept.len() - 1)
+                + if app.frozen { 9 } else { 0 };
+            if w <= width {
+                break;
+            }
+            kept.remove(0);
+        }
+        spans.push(Span::styled(
+            format!("{} ", kept.join(" \u{00b7} ")),
+            Style::new().fg(t.dim),
         ));
     } else {
         spans.push(Span::styled(
-            format!(" theme:{} ", t.name),
+            format!("theme:{} ", t.name),
             Style::new().fg(t.dim),
         ));
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).alignment(Alignment::Right),
+        area,
+    );
 }
 
 /// Footer keymap: context-sensitive — global keys (persist across every
