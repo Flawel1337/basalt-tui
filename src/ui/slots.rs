@@ -31,14 +31,18 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         );
         return;
     };
-    // v9 fixed grid: sN(3) | state(8) | meter(20, bracketed) | pct(7,
-    // right-aligned) | gap(2) | ctx label(4) | ctx value(10-wide
-    // right-aligned band). Narrow tiers drop ctx first (<56 inner cols),
-    // then pct (<38 = the no-ctx row width); surviving column starts stay
-    // constant.
+    // v10 fluid grid: sN(3) | state(8) | fluid meter (inner - 27, min 10,
+    // bracketed) | fixed right reservation 16 = gap(2) + ctx label(4) +
+    // value band(10 right-aligned). Tier: inner < 37 drops the ctx
+    // reservation (meter = inner - 11, min 10); the stats line carries
+    // the pct item and stays indented to the meter start at every width.
     let inner_w = inner.width as usize;
-    let show_pct = inner_w >= 38;
-    let show_ctx = inner_w >= 56;
+    let show_ctx = inner_w >= 37;
+    let meter_w = if show_ctx {
+        inner_w.saturating_sub(27).max(10)
+    } else {
+        inner_w.saturating_sub(11).max(10)
+    };
     let mut lines: Vec<Line> = Vec::new();
     for (i, slot) in arr.iter().enumerate().take(inner.height as usize) {
         let id = slot.get("id").and_then(|x| x.as_i64()).unwrap_or(i as i64);
@@ -55,17 +59,11 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
             ),
             Span::styled(format!("{state:<8}"), Style::new().fg(t.fg)),
-            // bracketed bar: width 18 fill + 2 brackets = 20 total.
-            Span::styled(widgets::bar_str(frac, 18, true), Style::new().fg(t.warn)),
+            // bracketed bar: fluid width = fill + 2 brackets.
+            Span::styled(widgets::bar_str(frac, meter_w - 2, true), Style::new().fg(t.warn)),
         ];
-        if show_pct {
-            spans.push(Span::styled(
-                format!("{:>7}", format::pct(frac)),
-                Style::new().fg(t.fg),
-            ));
-        }
         if show_ctx {
-            // v9.2: 2-space separator between the pct band and the ctx label.
+            // v10: 2-space gap, then the fixed right reservation block.
             spans.push(Span::raw("  "));
             spans.push(Span::styled("ctx ".to_string(), Style::new().fg(t.dim)));
             spans.push(Span::styled(
@@ -92,6 +90,9 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                     format::pct(accepted as f64 / offered as f64)
                 ));
             }
+            // v10: the ctx fill percent moved here from row 1, as the
+            // item after draft.
+            sub.push(format::pct(frac));
             if let Some(hit) = hit {
                 for (label, key) in [("VRAM", "vram"), ("PCIe", "peer"), ("RAM", "cpu")] {
                     if let Some(x) = hit.get(key).and_then(|x| x.as_f64()) {
@@ -104,7 +105,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             }
             lines.push(Line::from(spans));
             lines.push(Line::from(Span::styled(
-                // v9: stats indent to the meter start column (11).
+                // v10: stats indent to the meter start column (11).
                 format!("{:11}{}", "", sub.join(" · ")),
                 Style::new().fg(t.dim),
             )));

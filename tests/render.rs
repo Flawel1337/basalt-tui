@@ -960,38 +960,98 @@ fn ctx_end_col(line: &str) -> Option<usize> {
     trimmed.chars().count().checked_sub(1)
 }
 
-/// End column of the right-aligned pct field: slot rows always end the
-/// numeric group with '%'.
-fn pct_end_col(line: &str) -> Option<usize> {
-    line.rfind('%')
-        .map(|i| line[..i + 1].chars().count())
+/// Width of the bracketed meter on a slot row: from '[' through ']' inclusive.
+fn meter_width(line: &str) -> Option<usize> {
+    let open = line.find('[')?;
+    let close = line.rfind(']')?;
+    (close > open).then(|| line[open..=close].chars().count())
+}
+
+/// Distance from the right edge of the row to the end of the right-aligned
+/// ctx value band: 0 means the band's last char sits at the row's final
+/// content column (width − 2, just inside the right border).
+fn ctx_band_end_from_right(line: &str, width: usize) -> Option<usize> {
+    ctx_end_col(line).map(|end| width.saturating_sub(2).saturating_sub(end))
+}
+
+/// Index of the meter row (row 1) of the slot block started by `id`.
+fn meter_row_idx(lines: &[String], id: &str) -> usize {
+    lines
+        .iter()
+        .position(|l| l.contains(&format!("s{id}")) && l.contains('['))
+        .unwrap_or_else(|| panic!("no meter row for slot {id}"))
+}
+
+/// Stats continuation line of the slot block at `after_idx`: the indented
+/// line carrying draft/pct/hit stats.
+fn stats_row(lines: &[String], after_idx: usize) -> Option<String> {
+    lines
+        .iter()
+        .skip(after_idx + 1)
+        .take_while(|l| !l.contains('['))
+        .find(|l| l.contains('%') || l.contains("draft"))
+        .cloned()
+}
+
+#[test]
+fn slots_fluid_meter_and_reservation() {
+    // v10: meter width = inner − 27 (min 10); fixed right reservation 16
+    // (2-gap + ctx label 4 + value band 10 right-aligned); pct leaves
+    // row 1 for the stats line as its second item.
+    let wide = render_slots(100, &two_slot_fixture()); // inner 98
+    let mid = render_slots(64, &two_slot_fixture()); // inner 62
+    let wide_lines = buf_rows(&wide, 100);
+    let mid_lines = buf_rows(&mid, 64);
+    let wide_row = &wide_lines[meter_row_idx(&wide_lines, "0")];
+    let mid_row = &mid_lines[meter_row_idx(&mid_lines, "0")];
+    // Meter width follows inner − 27 (min 10), surplus goes to the meter.
+    assert_eq!(meter_width(wide_row), Some(98 - 27), "fluid meter at inner 98");
+    assert_eq!(meter_width(mid_row), Some(62 - 27), "fluid meter at inner 62");
+    // Right reservation constant: ctx band ends flush right (final content
+    // column) and the label sits 16 cols from the right edge, at both widths.
+    assert_eq!(ctx_band_end_from_right(wide_row, 100), Some(0), "band flush right (wide)");
+    assert_eq!(ctx_band_end_from_right(mid_row, 64), Some(0), "band flush right (mid)");
+    assert_eq!(col_of(wide_row, "ctx"), Some(100 - 15), "ctx label fixed offset (wide)");
+    assert_eq!(col_of(mid_row, "ctx"), Some(64 - 15), "ctx label fixed offset (mid)");
+    // pct is NOT on row 1; it lives in the stats line as the second item.
+    assert!(!wide_row.contains('%'), "pct left row 1");
+    let stats = stats_row(&wide_lines, meter_row_idx(&wide_lines, "0")).expect("stats line");
+    assert!(stats.contains("draft"), "draft item first");
+    assert!(stats.contains("0.0%"), "ctx pct in stats line");
+    // Stats line indents to the meter start (content col 11 + border).
+    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent to meter start");
 }
 
 #[test]
 fn slots_fixed_grid_columns() {
-    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 54: full grid
+    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 37: full grid
     let lines = buf_rows(&buf, 90);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
     let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
     // All column starts below include the panel's 1-col left border.
-    // v9 plan (content cols): sN(3) | state(8) | meter(20) | pct(7) |
-    // gap(2) | ctx label(4) | ctx band(10) => meter at content col 11.
+    // v10 grammar (content cols): sN(3) | state(8) | fluid meter
+    // (inner−27, min 10) | reservation 16 = gap(2) + ctx label(4) +
+    // value band(10 right-aligned) => meter at content col 11.
     const B: usize = 1; // border inset
     // meter bracket starts at the same column on both rows
     assert_eq!(col_of(s0, "["), col_of(s1, "["), "meter start aligned");
     assert_eq!(col_of(s0, "["), Some(11 + B), "meter fixed start col 11");
-    // meter is 20 wide bracketed on both rows
+    // fluid meter fills inner − 27 on both rows: 88 − 27 = 61 bracketed cols
     for l in [s0, s1] {
-        assert_eq!(col_of(l, "]").unwrap() - col_of(l, "[").unwrap() + 1, 20);
+        assert_eq!(meter_width(l), Some(88 - 27), "fluid meter width");
     }
-    // pct column: right-aligned 7-wide at fixed end column
-    assert_eq!(pct_end_col(s0), pct_end_col(s1), "pct band aligned");
-    assert_eq!(pct_end_col(s0), Some(38 + B), "pct band ends at col 38");
-    // ctx value right-aligned in its 10-wide band: same band end column
+    // pct left row 1: it now lives in the stats line
+    assert!(!s0.contains('%'), "pct off row 1");
+    // ctx value right-aligned in its 10-wide band: same band end column,
+    // flush right (final content column, display col = width − 2)
     assert_eq!(ctx_end_col(s0), ctx_end_col(s1), "ctx band aligned");
-    assert_eq!(ctx_end_col(s0), Some(53 + B), "ctx band ends at col 53");
+    assert_eq!(ctx_end_col(s0), Some(90 - 2), "ctx band flush right");
     // ctx label at its fixed column (4 incl. trailing space)
-    assert_eq!(col_of(s0, "ctx"), Some(40 + B), "ctx label fixed col");
+    assert_eq!(col_of(s0, "ctx"), Some(90 - 15), "ctx label fixed col");
+    // 2-gap between meter end and ctx label
+    let meter_end = col_of(s0, "]").expect("meter close bracket");
+    let ctx_start = col_of(s0, "ctx").expect("ctx label");
+    assert_eq!(ctx_start - meter_end - 1, 2, "2-gap after meter");
     // stats line indents to the meter start
     let st = lines.iter().find(|l| l.contains("draft")).unwrap();
     assert_eq!(col_of(st, "draft"), Some(11 + B), "stats indent to meter start");
@@ -999,51 +1059,52 @@ fn slots_fixed_grid_columns() {
 
 #[test]
 fn slots_pct_ctx_gap() {
-    let buf = render_slots(64, &two_slot_fixture()); // inner 62 >= 56: full grid
+    let buf = render_slots(64, &two_slot_fixture()); // inner 62 >= 37: full grid
     let lines = buf_rows(&buf, 64);
     let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
-    let pct_end = pct_end_col(s0).expect("pct band present");
+    let meter_end = col_of(s0, "]").expect("meter close bracket");
     let ctx_start = col_of(s0, "ctx").expect("ctx label present");
-    assert_eq!(ctx_start - pct_end, 2, "2-space separator between pct and ctx");
+    assert_eq!(
+        ctx_start - meter_end - 1, 2,
+        "2-space separator between meter and ctx"
+    );
 }
 
 #[test]
 fn slots_narrow_tiers() {
-    // Full tier: >=56 inner cols show the aligned ctx column; bar + label
-    // + state + pct + ctx all survive (3+8+20+7+2+4+10 = 54 fits at inner 62).
-    let buf = render_slots(64, &two_slot_fixture());
+    // Full tier: >=37 inner cols keep the ctx reservation; meter =
+    // inner − 27 (min 10), stats line carries the pct as second item.
+    let buf = render_slots(64, &two_slot_fixture()); // inner 62
     let lines = buf_rows(&buf, 64);
-    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
-    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
+    let idx = meter_row_idx(&lines, "0");
+    let s0 = &lines[idx];
+    let s1 = &lines[meter_row_idx(&lines, "1")];
     assert!(s0.contains('['), "meter survives full tier");
-    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=56)");
-    assert!(s0.contains('%'), "pct survives full tier");
+    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=37)");
     assert!(s0.contains("idle"), "state survives full tier");
+    assert!(!s0.contains('%'), "pct off row 1 in full tier");
     // surviving columns keep constant starts across slots
     assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in full tier");
     assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
-    assert_eq!(pct_end_col(s0), Some(38 + 1), "pct band constant in full tier");
-    // Middle tier: <56 inner cols drop ctx first; bar + label + state +
-    // pct survive (3+8+20+7 = 38 min fits at inner 48).
-    let buf = render_slots(50, &two_slot_fixture()); // inner 48
-    let lines = buf_rows(&buf, 50);
-    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
-    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
-    assert!(s0.contains('['), "meter survives narrow");
-    assert!(!s0.contains("ctx"), "ctx drops first under 56 inner cols");
-    assert!(s0.contains('%'), "pct survives middle tier");
-    assert!(s0.contains("idle"), "state survives narrow");
-    // surviving columns keep constant starts across slots
-    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in middle tier");
-    assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
-    assert_eq!(pct_end_col(s0), Some(38 + 1), "pct band constant in middle tier");
-    // Narrowest tier: <38 inner cols also drop pct; bar + label + state
-    // survive with constant starts.
+    assert_eq!(meter_width(s0), Some(62 - 27), "fluid meter width at inner 62");
+    // pct present in the stats line at all tiers
+    let stats = stats_row(&lines, idx).expect("stats line in full tier");
+    assert!(stats.contains("0.0%"), "pct in stats line (full tier)");
+    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent (full tier)");
+    // Tier threshold: <37 inner cols drop the ctx reservation; meter =
+    // inner − 11 (min 10). At inner 32 the meter is 21 bracketed cols.
     let buf = render_slots(34, &two_slot_fixture()); // inner 32
     let lines = buf_rows(&buf, 34);
-    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    let idx = meter_row_idx(&lines, "0");
+    let s0 = &lines[idx];
     assert!(s0.contains('['), "meter survives narrowest");
     assert!(s0.contains("idle"), "state survives narrowest");
-    assert!(!s0.contains('%'), "pct drops at narrowest tier");
-    assert!(!s0.contains("ctx"), "ctx drops at narrowest tier");
+    assert!(!s0.contains("ctx"), "ctx drops under 37 inner cols");
+    assert!(!s0.contains('%'), "pct off row 1 at narrowest tier");
+    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant at narrowest");
+    assert_eq!(meter_width(s0), Some(32 - 11), "meter = inner − 11 without ctx");
+    // Stats line keeps the pct item even at the narrowest tier.
+    let stats = stats_row(&lines, idx).expect("stats line at narrowest tier");
+    assert!(stats.contains("0.0%"), "pct in stats line (narrowest tier)");
+    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent (narrowest)");
 }
