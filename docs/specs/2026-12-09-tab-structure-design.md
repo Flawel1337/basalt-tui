@@ -181,3 +181,24 @@ issues + directive:
   reference for card composition (status, fluid ctx meter, used/total tokens,
   generations, resident experts) and the slot-summary panel; the grid adapts
   to the live slot count (2 slots → 2 cards, not a forced 2×2).
+
+## r9 slots-tab fixes amendment (2026-12-09 — owner live re-check of r8)
+
+Owner feedback on the live Slots tab (screenshot), four fixes — slots.rs only:
+
+- **Status pill stability:** the IDLE/DECODING pill shifts position when the
+  status text length changes (the pad math ignores the decorative spaces
+  around the ctx label, and the pill span carries a trailing space). Render
+  row 1 as a true two-column layout: ctx size left, status pill right-aligned
+  flush to the card's inner right edge — fixed position regardless of status
+  length.
+- **Summary sticky at bottom:** the slot-summary panel currently sits directly
+  below the card grid with whitespace beneath. Anchor it to the bottom of the
+  content band instead: grid top, flexible middle whitespace, summary bottom.
+- **Meter number labelled:** the bare percentage right of the ctx meter bar
+  (ctx-used %) is unlabeled and truncates at the card edge. Remove it from the
+  meter row (bar spans the full inner width) and fold it into the token row
+  below with a proper label, e.g. `63K / 262K tok · 24% used`.
+- **Gen right-aligned:** the `gen <accepted> <accept-%>` block must end flush
+  at the card's inner right edge (same alignment discipline as the status
+  pill); keep the placeholder (`gen 0`) when draft stats are unreported.
