@@ -146,3 +146,20 @@ own later rounds — do not touch them).
 
 Visual reference: gateway workspace `mockups/requests.html` + `style.css`
 (requests table composition, panels, status pills).
+
+## r7 requests-tab fixes amendment (2026-12-09 — owner live re-check of r6)
+
+Owner feedback after r6: the endpoint column went missing, and the request
+count is still limited to 12 ("could be way higher"). r7 = two targeted
+Requests-tab fixes; everything else from r6 stays.
+
+- **Endpoint column back:** `RequestInfo.path` is still parsed but no longer
+  displayed. Restore the endpoint column (after MODEL); columns ellipsize /
+  drop gracefully at narrow tiers, but at the owner's width (inner >= 120)
+  the full set including ENDPOINT must be visible.
+- **History beyond one /metrics response:** the engine serves only the most
+  recent ~12 requests per poll, and the TUI replaced the list each poll.
+  Accumulate instead: merge each poll's requests into the retained buffer
+  (dedupe by id, newest first, retain up to MAX_RETAINED_REQUESTS = 500). The
+  full-height scrolling table then shows far more history, growing as
+  requests accumulate.
