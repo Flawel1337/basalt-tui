@@ -228,48 +228,92 @@ fn tab_bar_marks_active_tab() {
     );
 }
 
-/// Dense dashboard without the logs panel: hero, slots, hardware, requests,
-/// totals all render; no LOGS panel and no log content.
+/// Task 7 acceptance: width smoke check — at ~100×30 and ~140×40 the
+/// fixed chrome must not clip: the 4 hero tiles and 4 tab labels render
+/// fully (no truncation) and stay aligned (left-to-right order) on every
+/// tab.
 #[test]
-fn dashboard_without_logs_panel() {
-    let mut app = populated_app();
-    app.view = View::Requests;
+fn width_smoke_check_hero_and_tabbar_unclipped() {
+    for (width, height) in [(100u16, 30u16), (140, 40)] {
+        let mut app = populated_app();
+        for view in View::ALL {
+            app.view = view;
+            let buf = render(&app, width, height);
+            let rows = buf_rows(&buf, width);
+            // Hero strip: title row is 1 (root inset), hero rows 2..4.
+            let hero_row = &rows[2];
+            let mut last = 0usize;
+            for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
+                let pos = hero_row
+                    .find(tile)
+                    .unwrap_or_else(|| panic!("hero tile {tile} missing at {width}x{height} ({view:?}): {hero_row:?}"));
+                assert!(
+                    pos >= last,
+                    "hero tiles out of order at {width}x{height} ({view:?}): {hero_row:?}"
+                );
+                last = pos + tile.chars().count();
+            }
+            // Tab bar row: inset(1) + title(1) + hero(3) => row 5.
+            let tab_row = &rows[5];
+            let mut last = 0usize;
+            for label in ["Requests", "Slots", "Hardware", "Logs"] {
+                let pos = tab_row.find(label).unwrap_or_else(|| panic!("tab label {label:?} missing at {width}x{height} ({view:?}): {tab_row:?}"));
+                assert!(
+                    pos >= last,
+                    "tab labels out of order at {width}x{height} ({view:?}): {tab_row:?}"
+                );
+                last = pos + label.chars().count();
+            }
+        }
+    }
+}
+
+/// Requests tab (the default): pinned hero + tab bar + the requests
+/// table; other tabs' panels stay out of the content band.
+#[test]
+fn dashboard_requests_tab_renders_chrome() {
+    let app = populated_app(); // default view: Requests
     let buf = render(&app, 120, 32);
     let text = buf_text(&buf);
+    // Pinned hero tiles with live values.
     for expected in [
         "DECODE",
         "PREFILL",
         "EXPERTS",
         "GPU",
-        "SLOTS",
-        "HARDWARE",
-        "EXPERTS MAP",
-        "RECENT REQUESTS",
         "250.5 tok/s",
         "1,800 tok/s",
         "VRAM",
-        "PCIe",
-        "CPU",
-        "RAM",
-        "req-aaa",
-        "42 req",
     ] {
-        assert!(text.contains(expected), "missing {expected:?} in dashboard");
+        assert!(text.contains(expected), "missing {expected:?} in hero");
     }
+    // Tab bar: all four labels.
+    for expected in ["Requests", "Slots", "Hardware", "Logs"] {
+        assert!(text.contains(expected), "missing tab label {expected:?}");
+    }
+    // Requests content + the totals suffix in the title bar.
+    for expected in ["RECENT REQUESTS", "req-aaa", "req-bbb", "42 req"] {
+        assert!(text.contains(expected), "missing {expected:?}");
+    }
+    // Other tabs' panels stay out of the content band.
     assert!(
-        !text.contains("LOGS —"),
-        "LOGS panel title leaked while closed"
+        !text.contains("SLOTS"),
+        "slots panel leaked into the requests tab"
     );
     assert!(
-        !text.contains("model loaded"),
-        "log content leaked while panel closed"
+        !text.contains("HARDWARE"),
+        "hardware panel leaked into the requests tab"
+    );
+    assert!(
+        !text.contains("LOGS —"),
+        "logs panel leaked into the requests tab"
     );
 }
 
-/// `l` opens the logs panel in place: panel + log lines render, dashboard
-/// rows still render (they compress, not disappear).
+/// The Logs tab: LOGS panel + log lines render inside the persistent
+/// chrome; other tabs' content stays out of the band.
 #[test]
-fn dashboard_with_logs_panel() {
+fn dashboard_logs_tab_renders() {
     let mut app = populated_app();
     app.view = View::Logs;
     let buf = render(&app, 120, 32);
@@ -278,13 +322,18 @@ fn dashboard_with_logs_panel() {
     for expected in ["model loaded", "cache evicted", "request failed"] {
         assert!(text.contains(expected), "log line {expected:?} missing");
     }
-    // Dashboard content still present with the panel open.
-    for expected in ["DECODE", "SLOTS", "HARDWARE", "RECENT REQUESTS"] {
+    // Pinned chrome persists on the Logs tab.
+    for expected in ["DECODE", "PREFILL", "Requests", "Slots", "Hardware", "Logs"] {
         assert!(
             text.contains(expected),
-            "{expected:?} missing with logs panel open"
+            "{expected:?} missing with the logs tab active"
         );
     }
+    // Other tabs' content stays out of the band.
+    assert!(
+        !text.contains("RECENT REQUESTS"),
+        "requests panel leaked into the logs tab"
+    );
 }
 
 /// Logs panel honors the warnings-only filter (`w` toggle state).
@@ -335,37 +384,34 @@ fn dashboard_without_filter() {
     );
 }
 
-/// Empty data: dashboard still draws (pending placeholders, no panic).
+/// Empty data: the chrome + Requests tab still draw (pending
+/// placeholders, no panic).
 #[test]
 fn dashboard_empty_data() {
     let app = empty_app();
     let text = buf_text(&render(&app, 120, 32));
     assert!(!text.trim().is_empty(), "empty dashboard drew nothing");
-    for expected in ["empty", "DECODE", "PREFILL", "RECENT REQUESTS — 0 shown"] {
+    for expected in [
+        "empty",
+        "DECODE",
+        "PREFILL",
+        "RECENT REQUESTS — 0 shown",
+        // Hero pending states (chip + compact value, never wrapped).
+        "EXPERTS pending...",
+        "GPU data pending...",
+    ] {
         assert!(
             text.contains(expected),
             "missing {expected:?} for empty data"
         );
     }
-    assert!(
-        text.contains("Waiting for /slots data..."),
-        "slots pending placeholder missing"
-    );
-    assert!(
-        text.contains("expert data pending..."),
-        "experts pending placeholder missing"
-    );
-    assert!(
-        text.contains("totals pending..."),
-        "totals pending placeholder missing"
-    );
-    assert!(
-        text.contains("EXPERTS MAP"),
-        "experts map panel missing for empty data"
-    );
+    // Tab bar present even with no data.
+    for expected in ["Requests", "Slots", "Hardware", "Logs"] {
+        assert!(text.contains(expected), "missing tab label {expected:?}");
+    }
 }
 
-/// Empty data with the logs panel open also renders cleanly.
+/// Empty data on the Logs tab also renders cleanly.
 #[test]
 fn dashboard_empty_data_with_logs() {
     let mut app = empty_app();
@@ -378,20 +424,18 @@ fn dashboard_empty_data_with_logs() {
     );
 }
 
-/// Mid width (80..=99): SLOTS stacks above HARDWARE; both still render.
+/// Mid width (80..=99): the chrome persists — hero tiles + tab bar +
+/// the active tab's content all render (no stacked zones).
 #[test]
-fn dashboard_mid_width_stacks_slots_hardware() {
+fn dashboard_mid_width_renders_chrome() {
     let app = populated_app();
     let text = buf_text(&render(&app, 90, 30));
-    assert!(text.contains("SLOTS"), "SLOTS panel missing at 90 cols");
-    assert!(
-        text.contains("HARDWARE"),
-        "HARDWARE panel missing at 90 cols"
-    );
-    assert!(
-        text.contains("RECENT REQUESTS"),
-        "requests missing at 90 cols"
-    );
+    for expected in ["DECODE", "PREFILL", "EXPERTS", "GPU", "RECENT REQUESTS"] {
+        assert!(text.contains(expected), "missing {expected:?} at 90 cols");
+    }
+    for label in ["Requests", "Slots", "Hardware", "Logs"] {
+        assert!(text.contains(label), "tab label {label:?} missing at 90 cols");
+    }
 }
 
 /// Narrow (<80 cols): compact single-column fallback.
@@ -435,7 +479,7 @@ fn dashboard_multi_instance_and_help() {
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("basalt-tui keys"), "help overlay missing");
     assert!(
-        text.contains("toggle the logs panel"),
+        text.contains("switch tabs"),
         "help keymap outdated"
     );
 }
@@ -518,7 +562,9 @@ fn help_popup_interior_solid_bg_two_palettes() {
 /// inline legend strip at full width (120 cols >= 62 inner).
 #[test]
 fn experts_map_grid_and_stride_caption() {
-    let text = buf_text(&render(&populated_app(), 120, 32));
+    let mut app = populated_app();
+    app.view = View::Hardware; // the mosaic lives in the Hardware tab
+    let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel title missing");
     // v12 self-explaining caption: "N of TOTAL experts sampled" +
     // grid dims + hot/shades legend.
@@ -566,16 +612,19 @@ fn experts_map_rows_adapt_to_height() {
     assert_eq!(map_grid_rows(5, 40), 3, "short narrow panel -> min 3 rows");
     // The cap holds on very tall panels.
     assert_eq!(map_grid_rows(40, 118), 8, "very tall panel caps at 8");
-    // Rendered through the full dashboard at a height that fits the map
+    // Rendered through the Hardware tab at a height that fits the map
     // zone shows the adaptive grid + caption.
-    let text = buf_text(&render(&experts_fixture(10240, 10240), 120, 30));
+    let mut app = experts_fixture(10240, 10240);
+    app.view = View::Hardware;
+    let text = buf_text(&render(&app, 120, 30));
     assert!(text.contains("experts sampled"), "adaptive caption missing");
 }
 
 /// v11: empty experts_map degrades to caption-only without panicking.
 #[test]
 fn experts_map_empty_caption_only() {
-    let app = empty_app(); // no experts_map at all
+    let mut app = empty_app(); // no experts_map at all
+    app.view = View::Hardware; // the mosaic lives in the Hardware tab
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel missing");
     assert!(
@@ -591,7 +640,9 @@ fn experts_map_empty_caption_only() {
 }
 
 /// v7: tight units propagate to the hero GPU tile — `\u{b0}C` and `W`
-/// without a preceding space (shared formatters, every view).
+/// without a preceding space (shared formatters, every view). The tile
+/// chip carries the "GPU" label; the value keeps the util/temp/power
+/// grammar (the GPU index lives in the Hardware tab's full panel).
 #[test]
 fn hero_gpu_tile_tight_units() {
     let text = buf_text(&render(&populated_app(), 120, 32));
@@ -606,8 +657,8 @@ fn hero_gpu_tile_tight_units() {
         "hero tight power missing: {text:?}"
     );
     assert!(
-        text.contains("GPU0 87%"),
-        "hero tight util missing: {text:?}"
+        text.contains("87% 64\u{b0}C 320 / 400W"),
+        "hero tight util+temp+power value line missing: {text:?}"
     );
     // No spaced-unit leftovers on the hero tile.
     assert!(
@@ -643,6 +694,7 @@ fn hero_tiles_render_history_graphs() {
 #[test]
 fn hardware_panel_renders_merged_rows_v7() {
     let mut app = populated_app();
+    app.view = View::Hardware; // the gauges live in the Hardware tab
     for i in 0..30 {
         app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
         app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
@@ -671,6 +723,7 @@ fn hardware_panel_renders_merged_rows_v7() {
 #[test]
 fn hardware_fixed_value_columns_no_overflow_dashboard() {
     let mut app = populated_app();
+    app.view = View::Hardware; // the gauges live in the Hardware tab
     for i in 0..30 {
         app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
         app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
@@ -746,7 +799,12 @@ fn value_column_start(line: &str) -> usize {
         )
     };
     let cols: Vec<char> = line.chars().collect();
-    let off = usize::from(cols.first() == Some(&'\u{2502}'));
+    // The panel border may sit at a chrome inset — inner content starts
+    // right after it.
+    let off = cols
+        .iter()
+        .position(|c| *c == '\u{2502}')
+        .map_or(0, |p| p + 1);
     match cols.iter().rposition(|c| is_gauge(*c)) {
         None => 0,
         Some(i) => cols[i + 1..]
@@ -786,30 +844,26 @@ fn has_ramp(line: &str) -> bool {
     false
 }
 
-/// v7: zone heights from the buffer — hardware panel block height
-/// (title row through its bottom border, inclusive) and the count of
-/// rendered request data rows.
-fn zone_heights(buf: &Buffer, width: u16) -> (usize, usize) {
-    let rows = buf_rows(buf, width);
-    let start = find_row(&rows, "HARDWARE").expect("hardware title row");
-    let end = rows[start + 1..]
-        .iter()
-        .position(|l| l.contains('\u{2514}'))
-        .map_or(start, |p| start + 1 + p);
-    (end - start + 1, request_row_count(buf, width))
-}
-
-/// v7: the hardware zone shrinks to ~8 rows (title + 4 merged gauge
-/// rows + conditional PCIe headroom) and the freed rows flow to the
-/// RECENT REQUESTS filler (v6 rule keeps priority).
+/// Hardware tab: the gauge panel keeps priority above the experts
+/// mosaic — both render inside the content band at a normal size.
 #[test]
-fn hardware_zone_shrinks_and_filler_keeps_priority() {
-    let buf = render(&twelve_requests_app(), 120, 34);
-    let (hw_rows, req_rows) = zone_heights(&buf, 120);
-    assert!(hw_rows <= 8, "hardware zone ~8 rows, got {hw_rows}");
-    assert!(
-        req_rows >= 8,
-        "requests filler keeps >=8 rows, got {req_rows}"
+fn hardware_tab_gauges_and_mosaic_share_band() {
+    let mut app = twelve_requests_app();
+    app.view = View::Hardware;
+    let buf = render(&app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(text.contains("HARDWARE"), "hardware panel missing");
+    assert!(text.contains("EXPERTS MAP"), "experts mosaic missing");
+    assert!(text.contains("GPU0"), "GPU gauge row missing");
+    // Mosaic sits below the gauges; the requests table stays in its tab.
+    let rows = buf_rows(&buf, 120);
+    let hw = find_row(&rows, "HARDWARE").expect("hardware title row");
+    let map = find_row(&rows, "EXPERTS MAP").expect("mosaic title row");
+    assert!(map > hw, "mosaic must sit below the hardware gauges");
+    assert_eq!(
+        request_row_count(&buf, 120),
+        0,
+        "requests table belongs to its own tab"
     );
 }
 
@@ -879,6 +933,7 @@ fn hardware_narrow_drops_spark() {
 #[test]
 fn experts_map_blocks_glyph_mode() {
     let mut app = populated_app();
+    app.view = View::Hardware; // the mosaic lives in the Hardware tab
     assert_eq!(app.map_glyphs, widgets_hex_default());
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
     let text = buf_text(&render(&app, 120, 32));
@@ -1004,7 +1059,12 @@ fn endpoint_truncates_with_ellipsis() {
 /// char is not.
 fn numeric_block_starts_at(line: &str, col: usize) -> bool {
     let cols: Vec<char> = line.chars().collect();
-    let off = usize::from(cols.first() == Some(&'\u{2502}'));
+    // The panel border may sit at a chrome inset — inner content starts
+    // right after it.
+    let off = cols
+        .iter()
+        .position(|c| *c == '\u{2502}')
+        .map_or(0, |p| p + 1);
     cols.get(off + col - 1).is_some_and(|c| c.is_whitespace())
         && cols.get(off + col).is_some_and(|c| !c.is_whitespace())
 }
@@ -1056,75 +1116,43 @@ fn find_row(rows: &[String], needle: &str) -> Option<usize> {
     rows.iter().position(|l| l.contains(needle))
 }
 
-/// v6 vertical fill at a 34-row terminal: RECENT REQUESTS is the flexible
-/// filler zone — it shows >= 8 request rows, and totals + footer stay
-/// bottom-anchored with no blank band (> 1 row) between them.
+/// The Requests tab is the flexible content: at a 34-row terminal the
+/// full ring renders inside the band and the footer stays bottom-anchored.
 #[test]
-fn v6_requests_filler_zone_fills_34_rows() {
+fn requests_tab_fills_content_band_34_rows() {
     let app = twelve_requests_app();
     let buf = render(&app, 120, 34);
     let text = buf_text(&buf);
     let rows = buf_rows(&buf, 120);
 
-    // Full ring advertised, >= 8 request rows rendered (floor of the fill).
+    // Full ring advertised and rendered.
     assert!(
         text.contains("RECENT REQUESTS — 12 shown"),
         "requests panel title wrong"
     );
     let req_rows = request_row_count(&buf, 120);
-    assert!(
-        req_rows >= 8,
-        "only {req_rows} request rows at 34 rows (want >= 8)"
-    );
+    assert_eq!(req_rows, 12, "only {req_rows} request rows at 34 rows");
 
-    // Bottom anchor: the totals strip and the footer keymap sit right
-    // below the content — at most one blank row between them.
-    let totals = find_row(&rows, "42 req ·").expect("totals strip missing");
+    // Bottom anchor: the footer keymap sits at the last chrome row
+    // (root inset 1 => row height-2) with the content above it.
     let footer = find_row(&rows, "quit").expect("footer keymap missing");
-    assert!(footer > totals, "footer must sit below the totals strip");
-    let gap = rows[totals + 1..footer]
-        .iter()
-        .filter(|l| l.trim().is_empty())
-        .count();
-    assert!(
-        gap <= 1,
-        "blank band of {gap} rows between totals and footer at 34 rows"
-    );
-    // Content fills up to the anchored footer: request rows precede totals.
+    assert_eq!(footer, 32, "footer must anchor at row height-2 at 34 rows");
     let last_request = rows
         .iter()
         .rposition(|l| l.contains("req-"))
         .expect("no request row rendered");
     assert!(
-        last_request < totals,
-        "request rows must precede the totals strip"
+        last_request < footer,
+        "request rows must precede the footer"
     );
 }
 
-/// v6 vertical fill on tall terminals (40+ rows): the requests zone takes
-/// the surplus first — at 40 rows it still fills (>= 8 rows), and from the
-/// ceiling up all 12 ring requests render.
+/// Tall terminals: the Requests tab renders all 12 ring requests with
+/// the footer bottom-anchored at every height.
 #[test]
-fn v6_tall_terminal_shows_all_12_requests() {
+fn tall_terminal_shows_all_12_requests() {
     let app = twelve_requests_app();
-    // 40 rows: the fill starts here — >= 8 request rows, bottom anchor kept.
-    let buf40 = render(&app, 120, 40);
-    let rows40 = request_row_count(&buf40, 120);
-    assert!(
-        rows40 >= 8,
-        "only {rows40} request rows at 40 rows (want >= 8)"
-    );
-    let rows40 = buf_rows(&buf40, 120);
-    let totals40 = find_row(&rows40, "42 req ·").expect("totals strip missing");
-    let footer40 = find_row(&rows40, "quit").expect("footer keymap missing");
-    let gap40 = rows40[totals40 + 1..footer40]
-        .iter()
-        .filter(|l| l.trim().is_empty())
-        .count();
-    assert!(gap40 <= 1, "blank band of {gap40} rows at 40 rows");
-
-    // 44+ rows: the requests ceiling — all 12 ring requests render.
-    for height in [44u16, 48, 60] {
+    for height in [40u16, 44, 48, 60] {
         let buf = render(&app, 120, height);
         let text = buf_text(&buf);
         for i in 0..12 {
@@ -1135,33 +1163,39 @@ fn v6_tall_terminal_shows_all_12_requests() {
         }
         let n = request_row_count(&buf, 120);
         assert_eq!(n, 12, "{n} request rows at {height} rows (want 12)");
+        // Footer bottom-anchored at every height.
+        let rows = buf_rows(&buf, 120);
+        let footer = find_row(&rows, "quit").expect("footer keymap missing");
+        assert_eq!(
+            footer,
+            height as usize - 2,
+            "footer must anchor at row height-2 at {height} rows"
+        );
     }
 }
 
-/// v6 with the logs panel open at 34 rows: the logs chunk exists (grows
-/// with spare height) without shifting the totals/footer indices — the
-/// filler zone still shows >= 8 request rows and the bottom anchor holds.
+/// The Logs tab renders its panel over the persistent chrome at a
+/// normal terminal size (no toggle, no compressed zones).
 #[test]
-fn v6_requests_fill_with_logs_open_34_rows() {
+fn logs_tab_renders_with_full_data() {
     let mut app = twelve_requests_app();
     app.view = View::Logs;
     let buf = render(&app, 120, 34);
     let text = buf_text(&buf);
     assert!(text.contains("LOGS —"), "LOGS panel missing");
-    let rows = request_row_count(&buf, 120);
+    // Log lines from the fixture render in the tab.
+    for expected in ["model loaded", "cache evicted", "request failed"] {
+        assert!(text.contains(expected), "log line {expected:?} missing");
+    }
+    // Chrome persists; the requests table stays out of the band.
     assert!(
-        rows >= 4,
-        "only {rows} request rows with logs open (want >= 4)"
+        !text.contains("RECENT REQUESTS"),
+        "requests panel leaked into the logs tab"
     );
+    // Footer bottom-anchored.
     let rows = buf_rows(&buf, 120);
-    let totals = find_row(&rows, "42 req ·").expect("totals strip missing");
     let footer = find_row(&rows, "quit").expect("footer keymap missing");
-    assert!(footer > totals, "footer must sit below the totals strip");
-    let gap = rows[totals + 1..footer]
-        .iter()
-        .filter(|l| l.trim().is_empty())
-        .count();
-    assert!(gap <= 1, "blank band of {gap} rows with logs open");
+    assert_eq!(footer, 32, "footer must anchor at row height-2");
 }
 
 // ---------------------------------------------------------------------------
