@@ -349,3 +349,30 @@ fetch itself runs (poller select arm wakes and refetches), only the label sticks
    successful Metrics msg for the active instance, assert status cleared; same
    for the evict action message.
 4. Rendering/layout/keys untouched.
+
+### v8 — requests table width usage (owner-approved 2026-12-09)
+
+Owner: right-hand numeric columns should be left-aligned (not hugging the panel
+edge) and the freed middle used for more info. Live /metrics request entries
+already carry prompt_tokens, reused, ttft_s, hit_rate, finish — surface them.
+
+1. **RequestInfo extension:** add `prompt_tokens: Option<i64>`,
+   `reused: Option<i64>`, `ttft_s: Option<f64>`, `hit_rate: Option<f64>` parsed
+   from the existing /metrics request fields (no API change). `finish` parsed and
+   stored but not displayed in v8 (reserved).
+2. **Alignment:** left columns `TIME(9) ID(7) SLOT(4) ENDPOINT` with ENDPOINT
+   capped at 24 chars (truncate with `…`); numeric columns LEFT-ALIGNED starting
+   at a fixed column: col 48 inner when SLOT/ENDPOINT are shown, col 26 when they
+   are not. Columns append rightward per tier; every numeric column fixed width.
+3. **Width tiers:**
+   - ≥140 cols: TIME ID SLOT ENDPOINT OUT TOK/S DUR PROMPT CACHE TTFT HIT%
+   - ≥120: same minus HIT%
+   - ≥100: TIME ID SLOT ENDPOINT OUT TOK/S DUR
+   - <100: TIME ID OUT TOK/S (SLOT/ENDPOINT drop first)
+   Widths: OUT 7, TOK/S 7, DUR 6, PROMPT 7, CACHE 7, TTFT 6, HIT% 5.
+4. **Formats:** PROMPT/CACHE in K-notation (`117.9K`), TTFT as `0.34s`,
+   HIT% as `89%`; missing values render as `–` within the fixed width.
+5. **Tests:** render tests per tier (140/120/100/80 cols: column presence,
+   fixed numeric start, truncation, K-notation); integration test for the new
+   RequestInfo fields parsing.
+6. Keys, panel layout, filler rules unchanged.
