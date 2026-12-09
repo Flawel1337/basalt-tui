@@ -1,36 +1,39 @@
-//! EXPERTS MAP (v12 selective ember + calm field): full-width row between
-//! the SLOTS|HARDWARE row and RECENT REQUESTS. TUI mirror of the web
-//! dashboard's hex expert map.
+//! EXPERTS MAP (r10 calm grey field + accent states): full-width row
+//! below the CPU/Memory panels of the Hardware tab. TUI mirror of the
+//! web dashboard's hex expert map.
 //!
-//! v12 calms the v11 inverted-ember mosaic:
-//! v14 warm tint: hot tiles (recent < 1.0s AND routed top decile) paint
-//! a dimmed warm-tint background (ember blended 30% toward theme bg via
-//! `tint_of`) with the FULL bright ember hex glyph — subtle fill, no
-//! solid orange slab. The decile threshold is computed per poll from
-//! the routed array, so "hot" means hot, not "touched at all".
-//! - Calm field: all other cells render a dim single muted shade per tier
-//!   (no background fills); routed activity shows as 3 subtle glyph-shade
-//!   steps (dim → mid) by routed quantile within the dim range.
+//! r10 calms the mosaic per owner directive — no orange block
+//! backgrounds anywhere:
+//! - Recent/hot cells (recent < 1.0s AND routed top decile, decile
+//!   computed per poll from the routed array) stand out in the EMBER
+//!   accent (fg glyph, no bg fill).
+//! - Active in-VRAM cells (tier 0, not hot) stand out in the theme
+//!   ACCENT (fg glyph, no bg fill).
+//! - Inactive cells rest in a calm GREY field — 3 grey shades of depth
+//!   (dim ink blended toward the panel bg) picked by routed quantile,
+//!   like the owner's basalt-browser reference.
 //! - Adaptive coverage (v11, kept): grid rows adapt to the panel zone
 //!   height (min 3, max 8); experts are stride-sampled evenly so
 //!   shown ≈ rows × inner cols.
 //! - Inline legend strip (v13 dot markers): one thin row of `• <name>`
-//!   markers per tier (dot in the dim tier hue, name in text —
-//!   `• vram · • peer · • ram · • ssd`, no block glyphs) above the map
-//!   when the inner width is ≥ 60 cols; narrower maps fold the legend
-//!   into the caption.
+//!   markers per cell state (dot in the state hue, name in text —
+//!   `• recent lookup · • in VRAM · • offloaded / RAM`, no block
+//!   glyphs) above the map when the inner width is ≥ 60 cols; narrower
+//!   maps fold the legend into the caption.
 //! - Glyph size + row density (v13 owner add-on): idle field glyphs use
-//!   the FILLED hexagon (bigger read; ember tiles keep it on the ember
-//!   bg); grid rows pack contiguously — no blank spacer rows between map
-//!   rows — so the 3-8 row cap gives denser coverage per panel height.
+//!   the FILLED hexagon (bigger read; states differ by fg hue only — no
+//!   bg fills); grid rows pack contiguously — no blank spacer rows
+//!   between map rows — so the 3-8 row cap gives denser coverage per
+//!   panel height.
 //! - Self-explaining caption: `{shown} of {total} experts sampled · R×C
 //!   grid · [tile] = hot (<1s, top decile) · shades = routed` where N is
 //!   the rows × inner stride coverage and R×C are the live grid
 //!   dimensions; narrow maps fold the tier legend into the caption; an
 //!   empty experts_map degrades to caption-only without panicking.
 //!
-//! v14 (warm tint): hot tiles = tint_of(bg, ember, 0.30) background +
-//! full-ember glyph (no solid slab); legend dots in full tier hues.
+//! r10 (calm grey field): inactive cells = grey ramp (dim ink toward
+//! panel bg, 3 routed shades); hot cells = ember fg; in-VRAM cells =
+//! accent fg; legend dots in full state hues. No orange block bg.
 
 use ratatui::{
     Frame,
@@ -62,26 +65,17 @@ pub fn map_grid_rows(area_height: u16, inner_width: u16) -> usize {
     (area_height.saturating_sub(3 + legend) as usize).clamp(3, 8)
 }
 
-/// Base color per tier.
-fn tier_base(t: &Theme, tier: i64) -> (u8, u8, u8) {
-    match tier {
-        0 => rgb(t.good),    // vram
-        1 => rgb(t.accent2), // peer
-        2 => rgb(t.warn),    // ram
-        _ => rgb(t.panel),   // ssd
-    }
-}
+/// r10: grey-ramp amounts for the calm inactive field — three shades of
+/// depth blending the theme's dim ink toward the panel bg (dark → mid →
+/// light), so the field stays calm on every palette. The routed
+/// quantile step (see `routed_step`) picks the shade.
+pub const GREY_SHADES: [f64; 3] = [0.40, 0.62, 0.85];
 
-fn rgb(c: Color) -> (u8, u8, u8) {
-    match c {
-        Color::Rgb(r, g, b) => (r, g, b),
-        _ => (0x80, 0x80, 0x80),
-    }
+/// r10: the grey shade of an inactive mosaic cell for its
+/// routed-quantile step.
+fn grey_shade(t: &Theme, step: usize) -> Color {
+    tint_of(t.bg, t.dim, GREY_SHADES[step.min(GREY_SHADES.len() - 1)])
 }
-
-/// v12: dim-range multipliers for the calm field — 3 subtle steps
-/// (dim → mid) within the dim range, applied to the per-tier base hue.
-const DIM_SHADES: [f64; 3] = [0.30, 0.45, 0.60];
 
 /// v12: routed quantile step (0..=2) for the calm field — tercile
 /// thresholds against the sorted routed sample of the current poll, so
@@ -113,15 +107,6 @@ fn decile_threshold(sorted: &[f64]) -> f64 {
     sorted[((0.9 * last as f64).round()) as usize]
 }
 
-fn shade(base: (u8, u8, u8), level: usize) -> Color {
-    let m = DIM_SHADES[level.min(DIM_SHADES.len() - 1)];
-    Color::Rgb(
-        ((base.0 as f64) * m).round() as u8,
-        ((base.1 as f64) * m).round() as u8,
-        ((base.2 as f64) * m).round() as u8,
-    )
-}
-
 /// v14: per-channel tint blend — `tint = base + (accent − base) × amount`
 /// (rounded per channel); non-Rgb colors fall back to their gray
 /// equivalent. Used for the warm-tint hot-tile background so every
@@ -137,26 +122,22 @@ pub fn tint_of(base: Color, accent: Color, amount: f64) -> Color {
     Color::Rgb(mix(b0, a0), mix(b1, a1), mix(b2, a2))
 }
 
-/// v13: dot-marker legend — `• <name>` per tier (dot in the full tier
-/// hue, name in text); the shared legend encoding used by the inline
-/// strip (wide) and the caption fold (narrow). No block glyphs.
-fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
-    let tiers = [
-        ("vram", tier_base(t, 0)),
-        ("peer", tier_base(t, 1)),
-        ("ram", tier_base(t, 2)),
-        ("ssd", tier_base(t, 3)),
+/// r10: dot-marker legend — `• <name>` per cell state (dot in the
+/// state hue, name in text); the shared legend encoding used by the
+/// inline strip (wide) and the caption fold (narrow). No block glyphs.
+fn state_legend_spans(t: &Theme) -> Vec<Span<'static>> {
+    let states = [
+        ("recent lookup", t.ember),
+        ("in VRAM", t.accent),
+        ("offloaded / RAM", grey_shade(t, 1)),
     ];
     let mut spans = Vec::new();
-    for (i, (name, base)) in tiers.into_iter().enumerate() {
+    for (i, (name, hue)) in states.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(" · ", Style::new().fg(t.dim)));
         }
-        // v14: brighter legend dots — full tier hue (not the 0.45 dim shade).
-        spans.push(Span::styled(
-            "• ",
-            Style::new().fg(Color::Rgb(base.0, base.1, base.2)),
-        ));
+        // Dots carry the full state hue (brighter, still just • markers).
+        spans.push(Span::styled("• ", Style::new().fg(hue)));
         spans.push(Span::styled(name, Style::new().fg(t.fg)));
     }
     spans
@@ -165,7 +146,7 @@ fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
 /// v13: inline legend strip — one thin row of `• <name>` dot markers
 /// above the map (shown when the inner width is ≥ [`LEGEND_MIN_INNER`]).
 fn legend_strip_line(t: &Theme) -> Line<'static> {
-    Line::from(tier_legend_spans(t))
+    Line::from(state_legend_spans(t))
 }
 
 /// v12: self-explaining caption — `N of TOTAL experts sampled · R×C grid ·
@@ -202,7 +183,7 @@ fn caption_line(
     ]);
     if !legend_strip {
         caption.push_span(Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)));
-        caption.spans.extend(tier_legend_spans(t));
+        caption.spans.extend(state_legend_spans(t));
     }
     caption
 }
@@ -282,18 +263,18 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 let routed = m.routed.get(e).copied().unwrap_or(0.0);
                 let recent = m.recent.get(e).copied().unwrap_or(0.0);
                 // v12: selective ember — hot means recent < 1s AND routed
-                // in the top decile of the current sample; everything else
-                // stays in the dim calm field.
+                // in the top decile of the current sample.
                 let hot = recent < 1.0 && routed >= decile;
+                // r10 calm mosaic: no orange block backgrounds anywhere —
+                // recent/hot cells stand out in the ember accent, active
+                // in-VRAM cells in the theme accent, everything else rests
+                // in the calm grey field (3 routed-quantile shades).
                 let style = if hot {
-                    // v14: warm tint — dimmed ember (30% toward theme bg)
-                    // as the tile background, FULL bright ember glyph on
-                    // top. No solid ember slab.
-                    Style::new().bg(tint_of(t.bg, t.ember, 0.30)).fg(t.ember)
+                    Style::new().fg(t.ember)
+                } else if tier == 0 {
+                    Style::new().fg(t.accent)
                 } else {
-                    // Calm field: dim single muted shade per tier, 3 subtle
-                    // routed-quantile steps within the dim range, no bg.
-                    Style::new().fg(shade(tier_base(t, tier), routed_step(routed, &sorted)))
+                    Style::new().fg(grey_shade(t, routed_step(routed, &sorted)))
                 };
                 spans.push(Span::styled(glyphs.glyph(tier, hot).to_string(), style));
             }

@@ -746,12 +746,11 @@ fn experts_map_grid_and_stride_caption() {
         text.contains("shades = routed"),
         "caption shades info missing"
     );
-    // Inline legend strip: dot markers per tier (v13).
+    // Inline legend strip: dot markers per cell state (r10).
     for expected in [
-        "\u{2022} vram",
-        "\u{2022} peer",
-        "\u{2022} ram",
-        "\u{2022} ssd",
+        "\u{2022} recent lookup",
+        "\u{2022} in VRAM",
+        "\u{2022} offloaded / RAM",
     ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
@@ -800,7 +799,10 @@ fn experts_map_empty_caption_only() {
         "empty count caption missing"
     );
     // Wide: the inline legend strip still shows above the caption.
-    assert!(text.contains("\u{2022} vram"), "empty legend strip missing");
+    assert!(
+        text.contains("\u{2022} recent lookup"),
+        "empty legend strip missing"
+    );
 }
 
 /// v7 + r5: tight units propagate to the hero GPU tile — `\u{b0}C`
@@ -1102,12 +1104,11 @@ fn experts_map_blocks_glyph_mode() {
     assert_eq!(app.map_glyphs, widgets_hex_default());
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
     let text = buf_text(&render(&mut app, 120, 32));
-    // Inline legend strip: dot markers per tier (v13).
+    // Inline legend strip: dot markers per cell state (r10).
     for expected in [
-        "\u{2022} vram",
-        "\u{2022} peer",
-        "\u{2022} ram",
-        "\u{2022} ssd",
+        "\u{2022} recent lookup",
+        "\u{2022} in VRAM",
+        "\u{2022} offloaded / RAM",
     ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
@@ -2079,19 +2080,6 @@ fn distinct_dim_shades(buf: &Buffer) -> usize {
     shades.len()
 }
 
-/// v11: (fg, bg) styles of the inverted ember (`\u{2b22}`) grid cells.
-fn ember_cell_styles(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
-    let mut styles = Vec::new();
-    for cell in buf.content() {
-        // Only inverted tiles (colored bg); the caption's decorative [tile]
-        // marker carries a Reset bg and is not a grid tile.
-        if cell.symbol() == "\u{2b22}" && cell.bg != ratatui::style::Color::Reset {
-            styles.push((cell.fg, cell.bg));
-        }
-    }
-    styles
-}
-
 /// v11 task 1: adaptive row coverage + stride fill + caption.
 #[test]
 fn experts_map_v11_adaptive_coverage() {
@@ -2119,31 +2107,34 @@ fn experts_map_v11_adaptive_coverage() {
     );
 }
 
-/// v11 task 2: relative heat shades + inverted ember tiles + legend strip.
+/// v11 task 2 (r10 restyle): relative heat shades + ember-accent hot
+/// cells (no block bg) + state legend strip.
 #[test]
 fn experts_map_v11_heat_emergency_legend() {
     let app = experts_fixture_skewed_routed();
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
     // Tall panel (120x12): 8 rows of grid.
     let buf = render_experts_panel(120, 12, &app);
-    // v12: 2-3 dim-range shade steps across calm-field cells.
+    // r10: 2-3 grey shade steps across calm-field cells.
     let shades = distinct_dim_shades(&buf);
     assert!(shades >= 2, "expected >=2 shade steps, got {shades}");
-    // v14 warm-tint tiles: bg = tint_of(bg, ember, 0.30), fg = full ember.
-    let ember_styles = ember_cell_styles(&buf);
-    assert!(!ember_styles.is_empty(), "no ember tiles rendered");
-    let tint = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
-    for (fg, bg) in &ember_styles {
-        assert_eq!(*bg, tint, "ember tile bg != warm tint");
-        assert_eq!(*fg, t.ember, "ember tile fg != full ember");
-        assert_ne!(*fg, *bg, "ember tile not inverted (fg == bg)");
+    // r10: hot cells stand out in the ember accent — full ember fg, no bg fill.
+    let ember = ember_fg_cells(&buf);
+    assert!(!ember.is_empty(), "no hot cells rendered");
+    for (fg, bg) in &ember {
+        assert_eq!(*fg, t.ember, "hot cell fg != full ember");
+        assert_eq!(
+            *bg,
+            ratatui::style::Color::Reset,
+            "hot cell must not carry a block bg"
+        );
     }
     // Wide (inner 118 >= 60): standalone inline legend strip line.
     let wide_rows = buf_rows(&buf, 120);
     assert!(
         wide_rows
             .iter()
-            .any(|l| l.contains("\u{2022} vram") && !l.contains("experts sampled")),
+            .any(|l| l.contains("\u{2022} recent lookup") && !l.contains("experts sampled")),
         "wide inline legend strip missing"
     );
     // Narrow (inner 40 < 60): no standalone strip; caption carries the map.
@@ -2156,7 +2147,7 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         !narrow_rows
             .iter()
-            .any(|l| l.contains("\u{2022} vram") && !l.contains("experts sampled")),
+            .any(|l| { l.contains("\u{2022} recent lookup") && !l.contains("experts sampled") }),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     // Empty map degrades to caption-only (no panic).
@@ -2215,33 +2206,46 @@ fn dim_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)
     cells
 }
 
-/// v12: number of rendered grid cells (inverted + calm hexes; caption and
+/// r10: hot-cell styles — hex grid cells carrying the ember accent fg
+/// (theme 0; no bg fill — the calm mosaic has no orange block bgs).
+fn ember_fg_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+    let ember = basalt_tui::ui::theme::theme(0).ember;
+    let mut cells = Vec::new();
+    for cell in buf.content() {
+        if cell.symbol() == "\u{2b22}" && cell.fg == ember {
+            cells.push((cell.fg, cell.bg));
+        }
+    }
+    cells
+}
+
+/// v12: number of rendered grid cells (hot + calm hexes; caption and
 /// legend markers are excluded by the helpers' bg/symbol filters).
 fn shown_count(buf: &Buffer) -> usize {
     inverted_cells(buf).len() + dim_cells(buf).len()
 }
 
-/// v12 task 1: selective ember — inverted tiles only for top-decile routed
-/// AND recent < 1s; the calm field is dim per-tier shades with no bg fills
-/// and 2-3 routed shade steps.
+/// r10 task 1: selective ember — only top-decile routed AND recent < 1s
+/// cells carry the ember accent fg; the calm field is grey shades with
+/// no bg fills and 2-3 routed shade steps.
 #[test]
 fn experts_map_selective_ember() {
     let app = experts_fixture_with_decile_routed(); // ~10% high routed, rest low
     let buf = render_experts_panel(120, 6, &app);
-    // Only top-decile + recent<1s cells carry inverted style: ~1/3 of the
-    // top decile here, so well under 10% of shown cells (+2 slack).
-    let inverted = inverted_cells(&buf);
+    // Only top-decile + recent<1s cells carry the ember accent: ~1/3 of
+    // the top decile here, so well under 10% of shown cells (+2 slack).
+    let hot = ember_fg_cells(&buf);
     let shown = shown_count(&buf);
     assert!(shown > 0, "grid did not render");
     assert!(
-        inverted.len() <= shown / 10 + 2,
-        "ember not selective: {} of {shown} inverted",
-        inverted.len()
+        hot.len() <= shown / 10 + 2,
+        "ember not selective: {} of {shown} hot",
+        hot.len()
     );
-    // Non-hot cells: dim tier hue, no background fill.
+    // Non-hot cells: calm grey field, no background fill.
     let dim = dim_cells(&buf);
     assert!(
-        dim.len() >= shown - inverted.len(),
+        dim.len() >= shown - hot.len(),
         "calm field incomplete: {} dim of {shown} shown",
         dim.len()
     );
@@ -2249,7 +2253,7 @@ fn experts_map_selective_ember() {
         dim.iter().all(|c| c.1 == ratatui::style::Color::Reset),
         "calm cells must not carry background fills"
     );
-    // 2-3 subtle shade steps exist among dim cells (routed quantile).
+    // 2-3 subtle grey shade steps exist among calm cells (routed quantile).
     assert!(
         distinct_dim_shades(&buf) >= 2,
         "calm field lacks routed shade steps"
@@ -2355,19 +2359,23 @@ fn experts_map_dark_field() {
         field.iter().all(|c| c.1 == ratatui::style::Color::Reset),
         "field cells must keep the default panel bg (no fills)"
     );
-    // Dim tier-hue foregrounds with >=2 distinct routed shade steps.
+    // r10: calm grey foregrounds with >=2 distinct routed shade steps.
     assert!(
         distinct_dim_shades(&buf) >= 2,
-        "field lacks >=2 dim fg shade steps"
+        "field lacks >=2 grey fg shade steps"
     );
-    // v14: hot tiles carry the warm tint bg + full ember fg.
+    // r10: hot cells stand out in the ember accent — full ember fg on the
+    // default panel bg, NO orange block background.
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
-    let ember = ember_cell_styles(&buf);
-    assert!(!ember.is_empty(), "ember tiles missing");
-    let tint = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
+    let ember = ember_fg_cells(&buf);
+    assert!(!ember.is_empty(), "ember hot cells missing");
     for (fg, bg) in &ember {
-        assert_eq!(*bg, tint, "ember tile bg != warm tint");
-        assert_eq!(*fg, t.ember, "ember tile fg != full ember");
+        assert_eq!(*fg, t.ember, "hot cell fg != full ember");
+        assert_eq!(
+            *bg,
+            ratatui::style::Color::Reset,
+            "hot cell must not carry a block bg"
+        );
     }
 }
 
@@ -2378,9 +2386,9 @@ fn legend_line(buf: &Buffer, width: u16) -> String {
     buf_rows(buf, width).get(1).cloned().unwrap_or_default()
 }
 
-/// v13 task 2: dot-marker legend — `• <name>` per tier (dot in FULL tier
-/// hue (v14), name in text); inline at inner >= 60, folded into the caption
-/// below that; no block glyphs in the legend row.
+/// r10 task 2: dot-marker legend — `• <name>` per cell state (dot in the
+/// state hue, name in text); inline at inner >= 60, folded into the
+/// caption below that; no block glyphs in the legend row.
 #[test]
 fn experts_map_dot_legend() {
     let app = experts_fixture(10240, 10240);
@@ -2388,26 +2396,34 @@ fn experts_map_dot_legend() {
     // Wide (120 cols, inner 118 >= 60): inline dot-marker strip.
     let wide = render_experts_panel(120, 7, &app);
     let legend = legend_line(&wide, 120);
-    for name in ["vram", "peer", "ram", "ssd"] {
+    for name in ["recent lookup", "in VRAM", "offloaded / RAM"] {
         assert!(
             legend.contains(&format!("\u{2022} {name}")),
             "legend missing dot marker for {name}: {legend}"
         );
     }
     assert!(!legend.contains('█'), "no block glyphs in legend");
-    // v14: dots carry the FULL tier hue (brighter, still just • markers).
-    let hues = [t.good, t.accent2, t.warn, t.panel];
+    // r10: dots carry the FULL state hue (ember / accent / mid grey).
+    let hues = [
+        t.ember,
+        t.accent,
+        basalt_tui::ui::experts_map::tint_of(
+            t.bg,
+            t.dim,
+            basalt_tui::ui::experts_map::GREY_SHADES[1],
+        ),
+    ];
     let row = &wide.content()[120_usize..2 * 120_usize];
     let dots: Vec<_> = row
         .iter()
         .filter(|c| c.symbol() == "\u{2022}")
         .map(|c| c.fg)
         .collect();
-    assert_eq!(dots.len(), 4, "expected 4 legend dots, got {}", dots.len());
+    assert_eq!(dots.len(), 3, "expected 3 legend dots, got {}", dots.len());
     for (dot, hue) in dots.iter().zip(hues.iter()) {
         assert_eq!(
             *dot, *hue,
-            "legend dot not the full tier hue: {dot:?} vs {hue:?}"
+            "legend dot not the full state hue: {dot:?} vs {hue:?}"
         );
     }
     // Narrow (50 cols, inner 48 < 60): no standalone strip; the legend
@@ -2416,11 +2432,13 @@ fn experts_map_dot_legend() {
     let narrow = render_experts_panel(50, 14, &app);
     let narrow_rows = buf_rows(&narrow, 50);
     assert!(
-        !legend_line(&narrow, 50).contains("\u{2022} vram"),
+        !legend_line(&narrow, 50).contains("\u{2022} recent lookup"),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     assert!(
-        narrow_rows.iter().any(|l| l.contains("\u{2022} vram")),
+        narrow_rows
+            .iter()
+            .any(|l| l.contains("\u{2022} recent lookup")),
         "narrow caption missing the folded dot legend"
     );
 }
@@ -2494,22 +2512,43 @@ fn experts_map_tint_of_blend() {
     );
 }
 
-/// v14: hot tiles render a dimmed warm tint background (ember blended
-/// 30% toward theme bg) with the FULL bright ember glyph — no solid
-/// ember slab.
+/// r10: hot cells stand out in the ember accent (full ember fg) and
+/// active in-VRAM cells in the theme accent — fg hues only, NO orange
+/// block backgrounds anywhere in the mosaic.
 #[test]
-fn experts_map_v14_warm_tint_hot_tiles() {
+fn experts_map_hot_cells_accent_no_bg() {
     let app = experts_fixture_skewed_routed();
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
     let buf = render_experts_panel(120, 12, &app);
-    let expected_bg = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
-    let ember_styles = ember_cell_styles(&buf);
-    assert!(!ember_styles.is_empty(), "no hot tiles rendered");
-    for (fg, bg) in &ember_styles {
-        assert_eq!(*bg, expected_bg, "hot tile bg != warm tint");
-        assert_eq!(*fg, t.ember, "hot tile fg != full ember");
-        assert_ne!(*fg, *bg, "hot tile not inverted (fg == bg)");
+    let hot = ember_fg_cells(&buf);
+    assert!(!hot.is_empty(), "no hot cells rendered");
+    for (fg, bg) in &hot {
+        assert_eq!(*fg, t.ember, "hot cell fg != full ember");
+        assert_eq!(
+            *bg,
+            ratatui::style::Color::Reset,
+            "hot cell must not carry a block bg"
+        );
     }
+    // Active in-VRAM cells (tier 0, not hot) stand out in the accent fg.
+    let accent_cells = buf
+        .content()
+        .iter()
+        .filter(|c| {
+            c.symbol() == "\u{2b22}" && c.fg == t.accent && c.bg == ratatui::style::Color::Reset
+        })
+        .count();
+    assert!(accent_cells > 0, "no accent in-VRAM cells rendered");
+    // No grid cell anywhere carries a non-Reset bg (no block fills).
+    let filled = buf
+        .content()
+        .iter()
+        .filter(|c| {
+            (c.symbol() == "\u{2b22}" || c.symbol() == "\u{2b21}")
+                && c.bg != ratatui::style::Color::Reset
+        })
+        .count();
+    assert_eq!(filled, 0, "mosaic cells carry block backgrounds");
 }
 
 /// r2 smoke check: fixed chrome must not clip at narrow and wide widths.
