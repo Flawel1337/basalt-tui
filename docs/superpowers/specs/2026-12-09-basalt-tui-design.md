@@ -544,7 +544,12 @@ saturated color blocks.
    ember cells); legend row contains tier names and no '█' block glyphs; ember
    selectivity and caption grid-dims assertions unchanged; empty-map degradation
    unchanged.
-5. Wireframe:
+5. **Glyph size + row density (owner add-on 2026-12-09 15:26):** idle field
+   glyphs use the FILLED hexagon ⬢ in the dim tier hue (was outline ⬡) for a
+   bigger read; ember tiles unchanged (⬢ on ember bg). Grid rows pack
+   contiguously — no blank spacer rows between map rows — so the 3-8 row cap
+   delivers denser coverage per panel height.
+6. Wireframe:
 ```
 EXPERTS MAP
 • vram · • peer · • ram · • ssd               (dot = dim tier hue, no blocks)
