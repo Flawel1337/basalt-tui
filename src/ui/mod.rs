@@ -72,13 +72,18 @@ pub fn draw(app: &App, f: &mut Frame) {
     };
     // v5 minimums for the fixed zones.
     let header_h = 1u16;
-    let mut hero = 4u16;
+    let hero = 4u16;
     // v7: the SLOTS|HARDWARE zone budgets the hardware panel at ~8 rows
     // (title + 4 merged gauge rows + conditional PCIe headroom); SLOTS
     // shares the zone (title + table header + slot rows). The freed rows
     // flow to the RECENT REQUESTS filler (v6 rule).
     let mut slots_hw = 8u16;
-    let mut map_grid = experts_map::rows_for(app.logs_open, root.width);
+    // v11: the EXPERTS MAP grid adapts to the available height (min 3,
+    // max 8 rows); the vertical-fill growth below raises it towards the
+    // cap on tall terminals. The inline legend strip (shown when the
+    // inner width is >= 60) adds one row to the map zone.
+    let legend_rows = if root.width >= experts_map::LEGEND_MIN_INNER + 2 { 1 } else { 0 };
+    let mut map_grid = 3usize;
     let mut logs_h = logs_h;
     // v6: the EXPERTS MAP keeps its width-based grid rows at normal
     // terminal heights (>= 28 rows); only ultra-tight terminals squeeze
@@ -89,7 +94,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     let fixed: u16 = header_h
         + hero
         + slots_hw
-        + (map_grid as u16 + 3)
+        + (map_grid as u16 + 3 + legend_rows)
         + logs_h
         + totals_h
         + footer_h;
@@ -99,7 +104,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     // Requests zone targets: floor 8 table rows (zone 11 = border + table
     // header + 8 data rows), ceiling all 12 ring requests (zone 15).
     let (requests_floor, requests_ceiling) = (11i32, 15i32);
-    let mut requests;
+    let requests;
     if budget >= requests_ceiling {
         // Very tall terminal: requests capped at all 12 rows; surplus grows
         // the EXPERTS MAP grid first (up to +6 rows), then SLOTS|HARDWARE.
@@ -138,8 +143,9 @@ pub fn draw(app: &App, f: &mut Frame) {
         Constraint::Length(header_h),
         Constraint::Length(hero),
         Constraint::Length(slots_hw),
-        // EXPERTS MAP: grid rows + merged caption/legend line + border.
-        Constraint::Length(map_grid as u16 + 3),
+        // EXPERTS MAP: grid rows + inline legend strip (when wide) +
+        // caption line + border.
+        Constraint::Length(map_grid as u16 + 3 + legend_rows),
         Constraint::Length(requests),
         Constraint::Length(logs_h),
         Constraint::Length(totals_h),

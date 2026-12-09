@@ -17,6 +17,9 @@ pub struct Theme {
     pub spark: Color,
     /// v2.1 experts-map "ember edge": looked up from RAM in the last second.
     pub ember: Color,
+    /// v11 experts-map inverted-ember tile: dark foreground on the ember
+    /// background (hot experts, `recent < 1.0s`, render as lit tiles).
+    pub ember_fg: Color,
     /// v4 hardware value colours: temperature (blue-ish), power (cyan-ish),
     /// memory (violet-ish); percent values use `accent` (green).
     pub temp: Color,
@@ -41,6 +44,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         panel: Color::Rgb(0x58, 0x5f, 0x73),
         spark: Color::Rgb(0x7e, 0xc6, 0x99),
         ember: Color::Rgb(0xf3, 0x8c, 0x5a),
+        ember_fg: Color::Rgb(0x20, 0x14, 0x08),
         temp: Color::Rgb(0x89, 0xb4, 0xfa),
         power: Color::Rgb(0x7d, 0xd3, 0xc4),
         mem: Color::Rgb(0xcb, 0xa6, 0xf7),
@@ -59,6 +63,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         panel: Color::Rgb(0x4c, 0x56, 0x6b),
         spark: Color::Rgb(0x89, 0xd4, 0xeb),
         ember: Color::Rgb(0xef, 0x8a, 0x62),
+        ember_fg: Color::Rgb(0x1c, 0x11, 0x08),
         temp: Color::Rgb(0x8a, 0xb4, 0xf7),
         power: Color::Rgb(0x6f, 0xd6, 0xc9),
         mem: Color::Rgb(0xc9, 0xa7, 0xf5),
@@ -77,6 +82,7 @@ pub const THEMES: [Theme; THEME_COUNT] = [
         panel: Color::Rgb(0x6b, 0x5a, 0x3c),
         spark: Color::Rgb(0xf0, 0xb4, 0x5e),
         ember: Color::Rgb(0xe8, 0x83, 0x4a),
+        ember_fg: Color::Rgb(0x22, 0x15, 0x06),
         temp: Color::Rgb(0xf5, 0xd7, 0x6e),
         power: Color::Rgb(0xe6, 0xcc, 0x98),
         mem: Color::Rgb(0xd9, 0xb8, 0xe8),

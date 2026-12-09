@@ -244,7 +244,7 @@ fn dashboard_without_filter() {
 /// Empty data: dashboard still draws (pending placeholders, no panic).
 #[test]
 fn dashboard_empty_data() {
-    let mut app = empty_app();
+    let app = empty_app();
     let text = buf_text(&render(&app, 120, 32));
     assert!(
         !text.trim().is_empty(),
@@ -287,7 +287,7 @@ fn dashboard_empty_data_with_logs() {
 /// Mid width (80..=99): SLOTS stacks above HARDWARE; both still render.
 #[test]
 fn dashboard_mid_width_stacks_slots_hardware() {
-    let mut app = populated_app();
+    let app = populated_app();
     let text = buf_text(&render(&app, 90, 30));
     assert!(text.contains("SLOTS"), "SLOTS panel missing at 90 cols");
     assert!(
@@ -301,7 +301,7 @@ fn dashboard_mid_width_stacks_slots_hardware() {
 #[test]
 fn dashboard_narrow_compact_fallback() {
     for app in [empty_app(), populated_app()] {
-        let mut app = app;
+        let app = app;
         let text = buf_text(&render(&app, 60, 16));
         assert!(
             !text.trim().is_empty(),
@@ -313,7 +313,7 @@ fn dashboard_narrow_compact_fallback() {
         );
     }
     // Populated compact shows the hero metrics in single column.
-    let mut app = populated_app();
+    let app = populated_app();
     let text = buf_text(&render(&app, 60, 16));
     assert!(
         text.contains("DECODE 250.5 tok/s"),
@@ -344,54 +344,55 @@ fn dashboard_multi_instance_and_help() {
     assert!(text.contains("toggle the logs panel"), "help keymap outdated");
 }
 
-/// v2.1: grid renders with stride-sampling caption at full width
-/// (2 rows at 120 cols -> 236 cells -> stride 3 -> "214 of 640 shown").
+/// v11: grid renders with the adaptive stride-sampling caption and the
+/// inline legend strip at full width (120 cols >= 62 inner).
 #[test]
 fn experts_map_grid_and_stride_caption() {
-    let mut app = populated_app();
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&populated_app(), 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel title missing");
+    // Stride-sampling caption: "N of TOTAL shown" + heat/brightness info.
     assert!(
-        text.contains("214 of 640 shown"),
+        text.contains("of 640 shown"),
         "stride caption wrong: {:?}",
         text.lines().find(|l| l.contains("shown"))
     );
-    // v3 default (hex): legend echoes the web hex map.
-    for expected in ["\u{2b22} ember", "\u{2b21} sampled"] {
-        assert!(text.contains(expected), "legend {expected:?} missing");
+    assert!(text.contains("hot (<1s)"), "caption hot info missing");
+    assert!(
+        text.contains("brightness = routed (relative)"),
+        "caption brightness info missing"
+    );
+    // Inline legend strip: colored block swatches per tier.
+    for expected in ["\u{2588}vram", "\u{2588}peer", "\u{2588}ram", "\u{2588}ssd"] {
+        assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
     // The grid itself drew hex glyphs far beyond the single legend marks.
     let hexes = text.matches('\u{2b22}').count() + text.matches('\u{2b21}').count();
     assert!(hexes > 20, "grid did not render (only {hexes} hex marks)");
 }
 
-/// v2.1: grid rows adapt to width — 3 rows at >=130 cols, 2 at 100..=129,
-/// 1 when narrow or logs open — each with its stride-sampled caption.
+/// v11: grid rows adapt to the panel zone height (min 3, max 8), with the
+/// inline legend strip (wide) folded into the row budget.
 #[test]
-fn experts_map_rows_adapt_to_width() {
-    // 140 cols -> rows_for = 3: cells 138*3=414, stride 2 -> 320 of 640.
-    let text = buf_text(&render(&populated_app(), 140, 32));
-    assert!(
-        text.contains("320 of 640 shown"),
-        "3-row stride caption wrong"
-    );
-    // 120 cols -> rows_for = 2: cells 118*2=236, stride 3 -> 214 of 640.
-    let text = buf_text(&render(&populated_app(), 120, 32));
-    assert!(text.contains("214 of 640 shown"), "2-row stride caption wrong");
-    // 90 cols -> rows_for = 1 (stacked layout): cells 88, stride 8 -> 80.
-    let text = buf_text(&render(&populated_app(), 90, 30));
-    assert!(text.contains("80 of 640 shown"), "narrow stride caption wrong");
-    // Logs open at 120 cols -> rows_for = 1: cells 118, stride 6 -> 107.
-    let mut app = populated_app();
-    app.logs_open = true;
-    let text = buf_text(&render(&app, 120, 32));
-    assert!(
-        text.contains("107 of 640 shown"),
-        "logs-open stride caption wrong"
-    );
+fn experts_map_rows_adapt_to_height() {
+    // map_grid_rows(area_height, inner_width): legend strip when inner>=60.
+    use basalt_tui::ui::experts_map::map_grid_rows;
+    // Wide (inner 118 >= 60): legend row budgets one of the zone rows.
+    assert_eq!(map_grid_rows(12, 118), 8, "tall wide panel -> 8 rows");
+    assert_eq!(map_grid_rows(8, 118), 4, "medium wide panel -> 4 rows");
+    assert_eq!(map_grid_rows(6, 118), 3, "short wide panel -> min 3 rows");
+    // Narrow (inner 40 < 60): no legend row, more grid rows fit.
+    assert_eq!(map_grid_rows(12, 40), 8, "tall narrow panel -> 8 rows");
+    assert_eq!(map_grid_rows(7, 40), 4, "medium narrow panel -> 4 rows");
+    assert_eq!(map_grid_rows(5, 40), 3, "short narrow panel -> min 3 rows");
+    // The cap holds on very tall panels.
+    assert_eq!(map_grid_rows(40, 118), 8, "very tall panel caps at 8");
+    // Rendered through the full dashboard at a height that fits the map
+    // zone shows the adaptive grid + caption.
+    let text = buf_text(&render(&experts_fixture(10240, 10240), 120, 30));
+    assert!(text.contains("of 10240 shown"), "adaptive caption missing");
 }
 
-/// v2.1: empty experts_map renders a caption-only panel without panicking.
+/// v11: empty experts_map degrades to caption-only without panicking.
 #[test]
 fn experts_map_empty_caption_only() {
     let app = empty_app(); // no experts_map at all
@@ -402,15 +403,10 @@ fn experts_map_empty_caption_only() {
         "empty placeholder missing"
     );
     assert!(text.contains("0 of 0 shown"), "empty count caption missing");
-    assert!(
-        text.contains("\u{2b22} ember"),
-        "empty legend missing"
-    );
+    // Wide: the inline legend strip still shows above the caption.
+    assert!(text.contains("\u{2588}vram"), "empty legend strip missing");
 }
 
-/// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
-/// graphs (ramp chars + `max NNN` scale label) over ring-buffer history.
-#[test]
 /// v7: tight units propagate to the hero GPU tile — `\u{b0}C` and `W`
 /// without a preceding space (shared formatters, every view).
 #[test]
@@ -425,6 +421,9 @@ fn hero_gpu_tile_tight_units() {
     assert!(!text.contains(" \u{b0}C"), "spaced temp leaked to hero: {text:?}");
 }
 
+/// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
+/// graphs (ramp chars + `max NNN` scale label) over ring-buffer history.
+#[test]
 fn hero_tiles_render_history_graphs() {
     let mut app = populated_app();
     // Feed a varied history so the graph shows real shape, not one sample.
@@ -648,21 +647,23 @@ fn hardware_narrow_drops_spark() {
     );
 }
 
-/// v3: `map_glyphs = "blocks"` falls back to the v2 tier symbols and the
-/// blocks legend; hex mode is the default.
+/// v3/v11: `map_glyphs = "blocks"` uses the v2 tier symbols in the grid;
+/// the inline legend strip shows colored block swatches per tier.
 #[test]
 fn experts_map_blocks_glyph_mode() {
     let mut app = populated_app();
     assert_eq!(app.map_glyphs, widgets_hex_default());
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
     let text = buf_text(&render(&app, 120, 32));
-    // Blocks legend: v2 tier symbols.
-    for expected in ["\u{2588} VRAM", "\u{2593} peer", "\u{2592} RAM", "\u{2591} SSD"] {
-        assert!(text.contains(expected), "blocks legend {expected:?} missing");
+    // Inline legend strip: colored block swatches per tier.
+    for expected in ["\u{2588}vram", "\u{2588}peer", "\u{2588}ram", "\u{2588}ssd"] {
+        assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
-    // Grid drew tier blocks beyond the legend marks.
-    let blocks = text.matches('\u{2588}').count();
-    assert!(blocks > 20, "blocks grid did not render ({blocks} marks)");
+    // Grid drew tier blocks (peer/ram/ssd symbols) beyond the strip marks.
+    let tier_blocks = text.matches('\u{2593}').count()
+        + text.matches('\u{2592}').count()
+        + text.matches('\u{2591}').count();
+    assert!(tier_blocks > 20, "blocks grid did not render ({tier_blocks} marks)");
     // Hex glyphs absent in blocks mode.
     assert!(
         !text.contains('\u{2b22}') && !text.contains('\u{2b21}'),
@@ -1107,4 +1108,155 @@ fn slots_narrow_tiers() {
     let stats = stats_row(&lines, idx).expect("stats line at narrowest tier");
     assert!(stats.contains("0.0%"), "pct in stats line (narrowest tier)");
     assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent (narrowest)");
+}
+
+// ======================================================================
+// v11 — experts map inverted-ember mosaic.
+// ======================================================================
+
+/// v11 fixture: n experts sampled (total = n), tier ramp, routed ramp
+/// (spans the window so 4 relative shades appear), recent ramp (every 5th
+/// hot <1s, the rest idle).
+fn experts_fixture(n: usize, total: u64) -> App {
+    let mut app = App::new(vec![Instance::new("experts", "http://experts.invalid")]);
+    let inst = app.active_instance_mut();
+    inst.conn = ConnState::Live;
+    inst.experts_map = Some(ExpertsMap {
+        total,
+        window_s: 5.0,
+        tier: (0..n).map(|i| (i % 4) as i64).collect(),
+        routed: (0..n).map(|i| i as f64).collect(),
+        recent: (0..n)
+            .map(|i| if i % 5 == 0 { 0.5 } else { 3.0 })
+            .collect(),
+    });
+    app
+}
+
+/// v11 fixture: routed skewed toward a single window-max expert (heat
+/// contrast under light traffic).
+fn experts_fixture_skewed_routed() -> App {
+    let mut app = experts_fixture(10240, 10240);
+    if let Some(m) = app.active_instance_mut().experts_map.as_mut() {
+        let n = m.routed.len();
+        for i in 0..n {
+            m.routed[i] = if i == 0 { 100.0 } else { (i % 32) as f64 };
+        }
+    }
+    app
+}
+
+/// Render only the experts-map panel into a width x height TestBuffer.
+fn render_experts_panel(width: u16, height: u16, app: &App) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
+    term.draw(|f| {
+        let t = basalt_tui::ui::theme::theme(app.theme_idx);
+        basalt_tui::ui::experts_map::render(app, f.area(), f, t);
+    })
+    .expect("draw");
+    term.backend().buffer().clone()
+}
+
+/// v11: distinct foreground colors among idle (`\u{2b21}`) grid cells — the
+/// 4 relative brightness shades.
+fn distinct_idle_shades(buf: &Buffer) -> usize {
+    let mut shades: Vec<ratatui::style::Color> = Vec::new();
+    for cell in buf.content() {
+        if cell.symbol() == "\u{2b21}" {
+            let fg = cell.fg;
+            if !shades.contains(&fg) {
+                shades.push(fg);
+            }
+        }
+    }
+    shades.len()
+}
+
+/// v11: (fg, bg) styles of the inverted ember (`\u{2b22}`) grid cells.
+fn ember_cell_styles(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+    let mut styles = Vec::new();
+    for cell in buf.content() {
+        // Only inverted tiles (colored bg); the caption's decorative [tile]
+        // marker carries a Reset bg and is not a grid tile.
+        if cell.symbol() == "\u{2b22}" && cell.bg != ratatui::style::Color::Reset {
+            styles.push((cell.fg, cell.bg));
+        }
+    }
+    styles
+}
+
+/// v11 task 1: adaptive row coverage + stride fill + caption.
+#[test]
+fn experts_map_v11_adaptive_coverage() {
+    let app = experts_fixture(10240, 10240);
+    // Tall panel (120x12, inner 118 >= 60): 8 grid rows -> 8*118 = 944.
+    let tall = render_experts_panel(120, 12, &app);
+    let tall_text = buf_text(&tall);
+    assert!(
+        tall_text.contains("944 of 10240 shown"),
+        "tall stride caption wrong: {:?}",
+        tall_text.lines().find(|l| l.contains("shown"))
+    );
+    // Short panel (120x8): 4 grid rows -> 4*118 = 472.
+    let short = render_experts_panel(120, 8, &app);
+    let short_text = buf_text(&short);
+    assert!(
+        short_text.contains("472 of 10240 shown"),
+        "short stride caption wrong: {:?}",
+        short_text.lines().find(|l| l.contains("shown"))
+    );
+    // Stride fill: shown scales with rows x inner (tall shows more).
+    assert!(
+        tall_text.contains("944") && short_text.contains("472"),
+        "stride fill did not scale with rows"
+    );
+}
+
+/// v11 task 2: relative heat shades + inverted ember tiles + legend strip.
+#[test]
+fn experts_map_v11_heat_emergency_legend() {
+    let app = experts_fixture_skewed_routed();
+    let t = basalt_tui::ui::theme::theme(app.theme_idx);
+    // Tall panel (120x12): 8 rows of grid.
+    let buf = render_experts_panel(120, 12, &app);
+    // 4 distinct relative brightness shades across idle cells.
+    let shades = distinct_idle_shades(&buf);
+    assert!(shades >= 4, "expected >=4 shades, got {shades}");
+    // Inverted ember tiles: bg = ember, fg = ember_fg (dark), inverted.
+    let ember_styles = ember_cell_styles(&buf);
+    assert!(!ember_styles.is_empty(), "no ember tiles rendered");
+    for (fg, bg) in &ember_styles {
+        assert_eq!(*bg, t.ember, "ember tile bg != ember");
+        assert_eq!(*fg, t.ember_fg, "ember tile fg != ember_fg");
+        assert_ne!(*fg, *bg, "ember tile not inverted (fg == bg)");
+    }
+    // Wide (inner 118 >= 60): standalone inline legend strip line.
+    let wide_rows = buf_rows(&buf, 120);
+    assert!(
+        wide_rows
+            .iter()
+            .any(|l| l.contains("\u{2588}vram") && !l.contains("shown")),
+        "wide inline legend strip missing"
+    );
+    // Narrow (inner 40 < 60): no standalone strip; caption carries the map.
+    let narrow_buf = render_experts_panel(42, 12, &app);
+    let narrow_rows = buf_rows(&narrow_buf, 42);
+    assert!(
+        narrow_rows.iter().any(|l| l.contains("shown")),
+        "narrow caption missing"
+    );
+    assert!(
+        !narrow_rows
+            .iter()
+            .any(|l| l.contains("\u{2588}vram") && !l.contains("shown")),
+        "narrow should fold the legend into the caption, not a standalone strip"
+    );
+    // Empty map degrades to caption-only (no panic).
+    let empty = render_experts_panel(120, 12, &empty_app());
+    let empty_text = buf_text(&empty);
+    assert!(
+        empty_text.contains("no sampled experts yet..."),
+        "empty placeholder missing"
+    );
+    assert!(empty_text.contains("0 of 0 shown"), "empty caption missing");
 }
