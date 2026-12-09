@@ -182,3 +182,42 @@ when filled; filled-vs-unfilled bar pattern works well; experts map could look c
    including 100% filled, max-label formatting) and for both map glyph modes; existing
    layout tests must stay green.
 5. Layout, keys, panels, data flow unchanged — this is a rendering-only revision.
+
+### v4 — btop-style hardware panel + colour-coded values (owner feedback 2026-12-09)
+
+Owner: v3 HARDWARE panel "totally unreadable" (solid slabs, duplicated CPU/RAM
+labels, no breathing room); wants btop-style rows (screenshots 2-3) and btop's
+colour-coded values; temperatures must render as "46 °C" (space + degree).
+
+1. **HARDWARE panel rebuilt btop-style.** One row per metric: fixed-width label,
+   discrete-segment meter (filled vs unfilled, never a solid slab), then colour-
+   coded values. Rows: GPU (util % + temp + power W of limit), VRAM (GiB of total),
+   CPU (util %), RAM (GiB of total). Value colours per kind — percent green
+   (accent), temperature blue, power cyan, memory violet — new theme keys
+   temp/power/mem present in all 3 palettes.
+2. **Breathing room + separate history section:** blank line between gauge group
+   and history group; history graphs (gpu util, cpu, ram) get their own labelled
+   rows with ramp chars + `max NNN`, blank-line separated from gauges; the v3
+   duplicate CPU/RAM graph rows (same labels as gauges) are removed. PCIe rx/tx
+   stays as a text row at the panel bottom.
+3. **Global unit formatting:** temperature "NN °C" (space + degree sign) everywhere
+   (hero GPU tile included), power "N / N W", memory "N.N / N.N GiB" — one
+   formatter set reused by all views.
+4. **Tests:** render tests assert hardware row structure (segment meters, coloured
+   value spans per kind, " °C" formatting) and panel behaviour at tight heights;
+   existing tests stay green.
+5. Keys, layout rows, other panels and data flow unchanged — rendering only.
+
+Wireframe:
+```
+| HARDWARE                                                          |
+|  GPU   ██████░░░░░░░░░░░░   2%   44 °C   35 / 360 W               |
+|  VRAM  ██████████░░░░░░░░   14.8 / 15.9 GiB                       |
+|  CPU   █░░░░░░░░░░░░░░░░░   1%                                    |
+|  RAM   ██████░░░░░░░░░░░░   34.4 / 62.7 GiB                       |
+|                                                                   |
+|  gpu util  ▁▂▃▅▂▁▂▃▄▂▁  max 16                                    |
+|  cpu       ▁▁▂▁▁▁▂▃▂▁▁▂  max 2                                     |
+|  ram       ▃▂▂▁▁▂▃▅▂▁▁▂  max 55                                    |
+|  PCIe      rx 14 MB/s · tx 7 MB/s                                 |
+```
