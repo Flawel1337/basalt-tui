@@ -99,3 +99,26 @@ for the palette/spacing vocabulary). Observed gaps in the live run and targets:
   distribution, no top-aligned dead space); consistent 1-column gutters and
   padding via the existing `inner()` inset; spacing and alignment consistent
   across tabs.
+
+## r5 header-polish amendment (2026-12-09 — owner live re-run)
+
+Owner verdict after the visual pass: "looks better but not perfect; the sticky
+header area looks way different [from the mockups]." r5 scope = sticky-header
+chrome fidelity; the committed content bands stay (no rework). This refines the
+r3 amendment: the chrome skeleton (title / stats / hero / tabs / content /
+footer bands) stays, but the hero strip and tab bar compositions must now match
+the mockup frame.
+
+Visual reference (text-readable): gateway workspace `mockups/` — `style.css`
+plus the four tab HTML files, each carrying the shared frame (title bar, hero
+strip, tab bar, footer).
+
+- **Sticky header, top → bottom:** title row (identity only) → stats row
+  (server stats, dim, right-aligned — committed fix) → hero strip → tab bar.
+- **Hero strip:** mockup tile composition — per tile: label, prominent value,
+  sub-line, sparkline (DECODE / PREFILL / EXPERTS / GPU).
+- **Tab bar:** mockup styling — active highlight; count/warning badges
+  (e.g. Requests count, Logs warning) only where the data exists in state.
+- **Footer:** keymap strip per the mockup.
+- Spacing and alignment follow the mockup's consistent grid; the width smoke
+  test (100×30 / 140×40) must keep passing with the polished header.
