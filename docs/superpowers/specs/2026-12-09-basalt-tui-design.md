@@ -91,3 +91,50 @@ anyhow/thiserror, unicode-width.
 | 1-5 views * Tab instance * u unload * x evict * b browser * Space freeze     |
 +---------------------------------------------------------------------------+
 ```
+
+---
+
+## v2 — dense single-view layout (owner-approved 2026-12-09)
+
+Owner feedback on v1: the tabs underuse the window; combine them; logs may stay separate.
+Chosen scheme: **A with `l` toggle** — one dense Dashboard view; logs is an in-place
+toggleable panel, not a tab.
+
+### Layout (single view)
+- Hero strip (row 1): DECODE tok/s + sparkline | PREFILL tok/s + sparkline | EXPERTS %
+  bar (VRAM/PCIe/RAM split) | GPU compact (temp, power, util + sparkline).
+- Row 2: SLOTS panel | HARDWARE panel side by side. Slots: per-slot context fill bar,
+  draft acceptance, expert lookups. Hardware: GPU util/temp/power vs limit, VRAM
+  used/total, PCIe, CPU/RAM bars + sparklines.
+- Row 3: RECENT REQUESTS full-width table (time, id, slot, endpoint, out, tok/s, dur)
+  with `/` text filter.
+- Row 4: totals strip (requests, prompt tokens, cache-written, uptime) + keymap footer.
+- `l` toggles a LOGS panel in place above the totals strip (bottom Min area); the
+  dashboard rows compress while it is open. `w` toggles warnings-only inside the panel.
+- Removed: 1-5 view switching. Kept: Tab/Shift-Tab instance switch, u unload/load,
+  x evict cache, b browser, Space freeze, r refresh, t theme, ? help, q quit, / filter.
+- Responsive: >=100 cols full grid; <100 cols SLOTS stacked above HARDWARE; <80 cols
+  compact single column (v1 fallback retained).
+
+### Data & tests
+- Poller unchanged (1 Hz /metrics + /slots + /api/logs); the logs panel renders only
+  while open, polling continues regardless.
+- Extend render tests: dashboard with/without logs panel, with/without filter, empty and
+  populated data, and the narrow-width path.
+
+### Wireframe
+```
++ Basalt - desktop - Qwen4-35B-A3B-Abliterated ---------------------- [LIVE] +
+| DECODE 269..  PREFILL 736k..  EXPERTS [######]-- 94%  GPU 44C 41W ..      |
++------------------------------+------------------------------------------+
+| SLOTS                        | HARDWARE                                 |
+| s0 ctx 39K/262K [###]-- 65%  | GPU0 44C 41/360W util 4% [..]            |
+| s1 idle - draft 68%          | VRAM [########]-- 14.8/15.9G               |
+|                              | CPU 3% - RAM 33/62G - PCIe 0%              |
++------------------------------+------------------------------------------+
+| RECENT REQUESTS   [/] filter                                             |
+| 11:07:16 r_3119 s0 /v1/chat/completions  191 tok  269.1 tok/s  0.9 s     |
++---------------------------------------------------------------------------+
+| 3,109 req - 272.8M prompt - 4.8M cache - up 3.9d             [keymap]     |
++---------------------------------------------------------------------------+
+```
