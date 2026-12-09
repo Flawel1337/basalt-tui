@@ -532,10 +532,11 @@ saturated color blocks.
    (dim tier hue, 3-step shade by routed tercile). Ember inverted tiles stay
    reserved for the v12 gate (recent < 1s AND top decile) and remain the only
    background-painted cells — sparse orange pops on a dark grid.
-2. **Text-only legend:** drop the colored block swatches; the legend line is
-   plain tier names separated by " · " (`vram · peer · ram · ssd`), each word in
-   its dim tier foreground hue. Inline strip at inner ≥ 60, folded into the
-   caption below that. No block glyphs in the legend row.
+2. **Text-only legend with dot markers:** drop the colored block swatches; the
+   legend line is a small dot glyph (`•`, same style as the header instance
+   dot) in the dim tier hue followed by the tier name in text —
+   `• vram · • peer · • ram · • ssd`. Inline strip at inner ≥ 60, folded into
+   the caption below that. No block glyphs in the legend row.
 3. **Brightness guarantee:** dim shades [0.30, 0.45, 0.60] apply to foreground
    luminance of the tier hue; panel background untouched. Ember tiles keep
    ember bg + dark fg (unchanged from v12).
@@ -546,7 +547,7 @@ saturated color blocks.
 5. Wireframe:
 ```
 EXPERTS MAP
-vram · peer · ram · ssd                      (dim tier-hue text, no blocks)
+• vram · • peer · • ram · • ssd               (dot = dim tier hue, no blocks)
 · · · [⬢] · · · · · [⬢] · · · · [⬢] · · · · · · [⬢] · · · · ·
 · · [⬢] · · · · · · · [⬢] · · · · · · · [⬢] · · · · · · · ·
 640 of 10240 experts sampled · 6×138 grid · [⬢] = hot (<1s, top decile)
