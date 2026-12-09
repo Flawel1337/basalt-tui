@@ -406,3 +406,24 @@ s0  idle    [▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰]    0.0%  ctx  
 s1  idle    [▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰]   42.8%  ctx   112K/262K
     draft 57.8% · VRAM 96.4% · PCIe 0.0% · RAM 3.6% · look/s 0
 ```
+
+### v9.2 — slots pct/ctx separator (owner feedback 2026-12-09)
+
+Owner screenshot: "ctx is too close to the percentage number" — the v9 grid put
+the ctx label directly against the right-aligned percent band (`0.0%ctx`).
+
+1. **Separator:** insert a 2-space gap between the percent band (7 wide) and the
+   `ctx` label column; all other column widths/starts unchanged.
+2. **Grid width recompute:** full grid = 3+8+20+7+2+4+10 = 54 inner cols; the
+   ctx-drop tier threshold moves from inner <54 to inner <56; pct-drop (<38)
+   unchanged.
+3. **Wireframe after:**
+```
+s0  idle    [██████████████████]   0.0%  ctx     0/262K
+    draft 68.6% · VRAM 93.2% · PCIe 0.0% · RAM 6.8% · look/s 0
+s1  idle    [██████████████████]  44.6%  ctx   117K/262K
+    draft 60.3% · VRAM 96.5% · PCIe 0.0% · RAM 3.5% · look/s 0
+```
+4. **Tests:** tier test updated (full grid at inner ~58-64 includes the 2-space
+   gap: assert gap between pct band end and ctx label start == 2); alignment
+   assertions unchanged.
