@@ -152,12 +152,18 @@ fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
     let pill = format!("{glyph} {}", state.to_uppercase());
     let ctx_col = ctx_label.chars().count() + 1; // " ctx ..."
     let pad1 = w.saturating_sub(ctx_col + pill.chars().count());
-    // Row 3: used/total tokens (left) + generations (right); "gen 0"
-    // placeholder when draft stats are unreported.
+    // Row 2: the ctx meter spans the FULL inner width — no trailing bare
+    // number to clip at the card edge; the used % is labelled in the
+    // token row below.
+    let bar = widgets::bar_str(frac, w.saturating_sub(3), true);
+    // Row 3: used/total tokens + labelled ctx-used % (left) and
+    // generations (right); "gen 0" placeholder when draft stats are
+    // unreported.
     let used_text = format!(
-        " {} / {} tok",
+        " {} / {} tok \u{00b7} {} used",
         format::compact_count(ctx_used),
-        format::compact_count(n_ctx)
+        format::compact_count(n_ctx),
+        format::pct(frac)
     );
     let gen_text = if offered > 0 {
         format!(
@@ -192,13 +198,7 @@ fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
                 Style::new().fg(st_color).add_modifier(Modifier::BOLD),
             ),
         ]),
-        Line::from(vec![
-            Span::styled(
-                format!(" {}", widgets::bar_str(frac, w.saturating_sub(7), true)),
-                Style::new().fg(t.warn),
-            ),
-            Span::styled(format!(" {:>3}", format::pct(frac)), Style::new().fg(t.fg)),
-        ]),
+        Line::from(Span::styled(format!(" {bar}"), Style::new().fg(t.warn))),
         Line::from(vec![
             Span::styled(used_text, Style::new().fg(t.fg)),
             Span::styled(format!("{gen_text:>pad2$}"), Style::new().fg(t.dim)),

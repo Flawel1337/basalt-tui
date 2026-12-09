@@ -1915,6 +1915,42 @@ fn slots_summary_bottom_anchored() {
     }
 }
 
+/// r9 fix 3: the meter row is the bar only — it spans the full inner
+/// width and reaches the flush column with no trailing bare number;
+/// the ctx-used % lives in the token row below WITH a label
+/// ("… tok · NN.N% used"). No truncation at any tier.
+#[test]
+fn slots_meter_row_full_width_bar_labelled_pct() {
+    for width in [100u16, 140] {
+        let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+        app.active_instance_mut().conn = ConnState::Live;
+        app.active_instance_mut().slots = Some(json!([
+            { "id": 0, "state": "idle", "ctx_used": 63000.0, "n_ctx": 262144.0 }
+        ]));
+        let rows = buf_rows(&render_slots(width, 16, &app), width);
+        // Meter row: the bracketed bar spans the full inner width and
+        // reaches the flush column — no trailing bare number, no clipping.
+        let meter = find_row(&rows, "[").expect("meter row missing");
+        assert_eq!(
+            meter_width(&rows[meter]).unwrap(),
+            width as usize - 3,
+            "{width}: bar must span the full inner width"
+        );
+        assert_eq!(
+            rows[meter].chars().nth(width as usize - 2),
+            Some(']'),
+            "{width}: bar must reach the inner right edge"
+        );
+        // Token row: the ctx-used % folded in WITH a label.
+        let tok = find_row(&rows, "tok").expect("token row missing");
+        assert!(
+            rows[tok].contains("63K / 262K tok \u{00b7} 24.0% used"),
+            "{width}: labelled pct missing from token row: {:?}",
+            rows[tok]
+        );
+    }
+}
+
 // ======================================================================
 // v11 — experts map inverted-ember mosaic.
 // ======================================================================
