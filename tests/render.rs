@@ -1022,11 +1022,56 @@ fn hardware_tab_gauges_and_mosaic_share_band() {
     assert!(text.contains("CPU"), "CPU panel missing");
     assert!(text.contains("Memory"), "Memory panel missing");
     assert!(text.contains("EXPERTS MAP"), "experts mosaic missing");
-    // Mosaic sits below the GPU panel; the requests table stays in its tab.
+    // r10 mockup composition: full-width GPU panel on top, CPU + Memory
+    // side by side below it, experts mosaic at the bottom — all inside
+    // the content band (root inset 1).
     let rows = buf_rows(&buf, 120);
     let hw = find_row(&rows, "\u{250c}GPU").expect("GPU panel title row");
+    // The GPU panel spans the FULL band width: \u{250c} at col 1,
+    // \u{2510} at col 118 (inner(root) = cols 1..=118 at 120 cols).
+    let gpu_top: Vec<char> = rows[hw].chars().collect();
+    assert_eq!(
+        gpu_top[1], '\u{250c}',
+        "GPU panel must start at the band's left edge: {:?}",
+        rows[hw]
+    );
+    assert_eq!(
+        gpu_top[118], '\u{2510}',
+        "GPU panel must span the full band width: {:?}",
+        rows[hw]
+    );
+    // CPU + Memory panels side by side: both top borders on ONE row,
+    // CPU left, Memory right, the CPU panel closing before Memory opens.
+    let cpu = find_row(&rows, "\u{250c}CPU").expect("CPU panel title row");
+    let mem = find_row(&rows, "\u{250c}Memory").expect("Memory panel title row");
+    assert_eq!(cpu, mem, "CPU + Memory must share one row (side by side)");
+    assert!(cpu > hw, "side panels must sit below the GPU panel");
+    let side = &rows[cpu];
+    let cpu_at = side.find("\u{250c}CPU").expect("CPU title");
+    let mem_at = side.find("\u{250c}Memory").expect("Memory title");
+    assert!(mem_at > cpu_at, "CPU must sit left of Memory: {side:?}");
+    assert!(
+        side[cpu_at..mem_at].contains('\u{2510}'),
+        "CPU panel must close before Memory opens: {side:?}"
+    );
+    // GPU panel flexes to fill the band: its bottom border closes flush
+    // right above the side-panel row (\u{2514} col 1, \u{2518} col 118).
+    let gpu_bottom: Vec<char> = rows[cpu - 1].chars().collect();
+    assert_eq!(
+        gpu_bottom[1],
+        '\u{2514}',
+        "GPU panel bottom-left border: {:?}",
+        rows[cpu - 1]
+    );
+    assert_eq!(
+        gpu_bottom[118],
+        '\u{2518}',
+        "GPU panel bottom-right border: {:?}",
+        rows[cpu - 1]
+    );
+    // Mosaic sits below the side panels; the requests table stays in its tab.
     let map = find_row(&rows, "EXPERTS MAP").expect("mosaic title row");
-    assert!(map > hw, "mosaic must sit below the hardware panels");
+    assert!(map > cpu, "mosaic must sit below the side panels");
     assert_eq!(
         request_row_count(&buf, 120),
         0,
