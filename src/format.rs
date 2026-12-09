@@ -112,10 +112,10 @@ pub fn clock(ts: f64) -> String {
     )
 }
 
-/// v7 hardware value formatters — one set reused by every view that shows
-/// hardware numbers (hardware panel, hero GPU tile, compact fallback).
-/// Tight units: no space between value and unit (`44°C`, `26 / 360W`,
-/// `14.8 / 15.9GiB`).
+// v7 hardware value formatters — one set reused by every view that shows
+// hardware numbers (hardware panel, hero GPU tile, compact fallback).
+// Tight units: no space between value and unit (`44°C`, `26 / 360W`,
+// `14.8 / 15.9GiB`).
 
 /// Temperature: `44°C` (tight degree sign). `None` -> em dash.
 pub fn temp(v: Option<f64>) -> String {
@@ -166,10 +166,10 @@ pub fn percent(v: f64) -> String {
     }
 }
 
-/// v8 requests-table formatters: K-notation token counts, TTFT and cache
-/// hit%. Missing values render as `\u{2013}` (en dash) at callers via
-/// `dash_or`; the concrete formatters guard non-finite/negative input the
-/// same way.
+// v8 requests-table formatters: K-notation token counts, TTFT and cache
+// hit%. Missing values render as `\u{2013}` (en dash) at callers via
+// `dash_or`; the concrete formatters guard non-finite/negative input the
+// same way.
 
 /// Token count in K notation: `117.9K` for 117898, plain `980` below 1K.
 pub fn k_tokens(v: i64) -> String {

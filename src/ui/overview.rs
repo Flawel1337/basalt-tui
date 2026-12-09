@@ -59,6 +59,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 /// v3: the graph replaces the solid fill bar — ramp chars scaled to a
 /// recent-max horizon with a small `max NNN` label, so height encodes the
 /// rate and a fully filled moment still reads as shape.
+#[allow(clippy::too_many_arguments)]
 fn render_metric(
     title: &'static str,
     value: &str,

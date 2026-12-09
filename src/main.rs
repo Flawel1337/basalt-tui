@@ -426,12 +426,13 @@ fn spawn_action_typed(
 /// Best-effort "open URL in browser" (xdg-open, then open).
 fn open_browser(url: &str) {
     for prog in ["xdg-open", "open"] {
-        if let Ok(_) = std::process::Command::new(prog)
+        if std::process::Command::new(prog)
             .arg(url)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
+            .is_ok()
         {
             return;
         }

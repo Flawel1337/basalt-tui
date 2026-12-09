@@ -651,25 +651,23 @@ fn extract_gpus(v: &Value) -> Vec<GpuInfo> {
         .and_then(|g| g.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|g| {
-                    Some(GpuInfo {
-                        index: g.get("index").and_then(|x| x.as_i64()).unwrap_or(0),
-                        util: g.get("util").and_then(|x| x.as_f64()),
-                        temp: g.get("temp").and_then(|x| x.as_f64()),
-                        power: g.get("power").and_then(|x| x.as_f64()),
-                        power_limit: g.get("power_limit").and_then(|x| x.as_f64()),
-                        mem_used: g.get("mem_used").and_then(|x| x.as_f64()),
-                        mem_total: g.get("mem_total").and_then(|x| x.as_f64()),
-                        pcie_rx_mb: g.get("pcie_rx_mb").and_then(|x| x.as_f64()),
-                        pcie_tx_mb: g.get("pcie_tx_mb").and_then(|x| x.as_f64()),
-                        sm_clock: g.get("sm_clock").and_then(|x| x.as_i64()),
-                        mem_clock: g.get("mem_clock").and_then(|x| x.as_i64()),
-                        throttle: g
-                            .get("throttle")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                    })
+                .map(|g| GpuInfo {
+                    index: g.get("index").and_then(|x| x.as_i64()).unwrap_or(0),
+                    util: g.get("util").and_then(|x| x.as_f64()),
+                    temp: g.get("temp").and_then(|x| x.as_f64()),
+                    power: g.get("power").and_then(|x| x.as_f64()),
+                    power_limit: g.get("power_limit").and_then(|x| x.as_f64()),
+                    mem_used: g.get("mem_used").and_then(|x| x.as_f64()),
+                    mem_total: g.get("mem_total").and_then(|x| x.as_f64()),
+                    pcie_rx_mb: g.get("pcie_rx_mb").and_then(|x| x.as_f64()),
+                    pcie_tx_mb: g.get("pcie_tx_mb").and_then(|x| x.as_f64()),
+                    sm_clock: g.get("sm_clock").and_then(|x| x.as_i64()),
+                    mem_clock: g.get("mem_clock").and_then(|x| x.as_i64()),
+                    throttle: g
+                        .get("throttle")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
                 })
                 .collect()
         })

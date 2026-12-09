@@ -320,7 +320,6 @@ fn dashboard_mid_width_stacks_slots_hardware() {
 #[test]
 fn dashboard_narrow_compact_fallback() {
     for app in [empty_app(), populated_app()] {
-        let app = app;
         let text = buf_text(&render(&app, 60, 16));
         assert!(!text.trim().is_empty(), "compact fallback drew nothing");
         assert!(text.contains("q/^C quit"), "compact keymap hint missing");
@@ -939,7 +938,7 @@ fn twelve_requests_app() -> App {
         .map(|i| RequestInfo {
             id: format!("req-{i:02}"),
             path: "/v1/chat/completions".into(),
-            slot: Some((i % 2)),
+            slot: Some(i % 2),
             time: 1_733_700_000.0 + i as f64 * 6.0,
             duration_s: Some(3.5 + i as f64),
             output_tokens: Some(100 + i * 50),
@@ -1379,8 +1378,8 @@ fn experts_fixture_skewed_routed() -> App {
     let mut app = experts_fixture(10240, 10240);
     if let Some(m) = app.active_instance_mut().experts_map.as_mut() {
         let n = m.routed.len();
-        for i in 0..n {
-            m.routed[i] = if i == 0 { 100.0 } else { (i % 32) as f64 };
+        for (i, v) in m.routed.iter_mut().enumerate().take(n) {
+            *v = if i == 0 { 100.0 } else { (i % 32) as f64 };
         }
     }
     app

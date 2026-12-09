@@ -160,11 +160,15 @@ fn gpu_rows(g: &GpuInfo, rings: &Rings, t: &Theme, wide: bool) -> Vec<Line<'stat
     rows
 }
 
-/// v7 merged row grammar: `LABEL(6)` + cube meter (14, `\u{25b0}`/`\u{25b1}`)
-/// + inline sparkline (10, wide mode only, scaled to the recent-window
-/// max — no max label) + values at the FIXED value column (col 34 wide /
-/// col 24 narrow). Meter and spark widths are constant so the value
-/// column never shifts; colour-coded values keep the v4 palette.
+/// v7 merged row grammar:
+///
+/// - `LABEL(6)` + cube meter (14, `\u{25b0}`/`\u{25b1}`)
+/// - inline sparkline (10, wide mode only, scaled to the recent-window
+///   max — no max label)
+/// - values at the FIXED value column (col 34 wide / col 24 narrow)
+///
+/// Meter and spark widths are constant so the value column never shifts;
+/// colour-coded values keep the v4 palette.
 fn hardware_row(
     label: &str,
     frac: f64,
