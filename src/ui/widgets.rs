@@ -185,7 +185,9 @@ pub fn history_graph_line(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MapGlyphs {
-    /// Hex glyphs echoing the web map: `\u{2b22}` ember / `\u{2b21}` otherwise.
+    /// Hex glyphs echoing the web map: the FILLED hexagon `\u{2b22}` for
+    /// every cell (v13) — the idle/ember distinction is carried by the
+    /// cell style (dim tier-hue fg vs inverted ember tile), not glyph.
     #[default]
     Hex,
     /// v2 block symbols per tier: `\u{2588} \u{2593} \u{2592} \u{2591}`.
@@ -206,11 +208,11 @@ impl MapGlyphs {
     pub fn glyph(&self, tier: i64, ember: bool) -> char {
         match self {
             MapGlyphs::Hex => {
-                if ember {
-                    '\u{2b22}' // \u{2b22}
-                } else {
-                    '\u{2b21}' // \u{2b21}
-                }
+                // v13: filled hexagon for every cell (bigger read);
+                // ember tiles stay distinguishable by their inverted
+                // style (ember bg + dark fg), not the glyph.
+                let _ = ember;
+                '\u{2b22}' // \u{2b22}
             }
             MapGlyphs::Blocks => match tier {
                 0 => '\u{2588}', // vram
@@ -402,9 +404,10 @@ mod tests {
 
     #[test]
     fn map_glyph_modes() {
-        // Hex mode: ember cells filled, others outline, regardless of tier.
+        // Hex mode (v13): filled hexagon for every cell, regardless of
+        // tier/ember — the cell style carries the distinction.
         assert_eq!(MapGlyphs::Hex.glyph(0, true), '\u{2b22}');
-        assert_eq!(MapGlyphs::Hex.glyph(3, false), '\u{2b21}');
+        assert_eq!(MapGlyphs::Hex.glyph(3, false), '\u{2b22}');
         // Blocks mode: tier symbols (v2 fallback).
         assert_eq!(MapGlyphs::Blocks.glyph(0, true), '\u{2588}');
         assert_eq!(MapGlyphs::Blocks.glyph(1, false), '\u{2593}');

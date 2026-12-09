@@ -367,8 +367,8 @@ fn experts_map_grid_and_stride_caption() {
     for expected in ["\u{2022} vram", "\u{2022} peer", "\u{2022} ram", "\u{2022} ssd"] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
-    // The grid itself drew hex glyphs far beyond the single legend marks.
-    let hexes = text.matches('\u{2b22}').count() + text.matches('\u{2b21}').count();
+    // The grid itself drew hex glyphs far beyond the caption's marker.
+    let hexes = text.matches('\u{2b22}').count();
     assert!(hexes > 20, "grid did not render (only {hexes} hex marks)");
 }
 
@@ -1165,12 +1165,13 @@ fn render_experts_panel(width: u16, height: u16, app: &App) -> Buffer {
     term.backend().buffer().clone()
 }
 
-/// v12: distinct foreground colors among idle (`\u{2b21}`) grid cells — the
-/// 2-3 dim-range shade steps of the calm field.
+/// v12: distinct foreground colors among idle field cells (v13: filled
+/// hexagon on the default bg) — the 2-3 dim-range shade steps of the
+/// calm field.
 fn distinct_dim_shades(buf: &Buffer) -> usize {
     let mut shades: Vec<ratatui::style::Color> = Vec::new();
     for cell in buf.content() {
-        if cell.symbol() == "\u{2b21}" {
+        if cell.symbol() == "\u{2b22}" && cell.bg == ratatui::style::Color::Reset {
             let fg = cell.fg;
             if !shades.contains(&fg) {
                 shades.push(fg);
@@ -1303,12 +1304,12 @@ fn inverted_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::C
     cells
 }
 
-/// v12: calm-field cells — idle hexes (`\u{2b21}`) with a dim fg and no bg
-/// fill; returns (fg, bg) per cell.
+/// v12: calm-field cells — idle glyphs (v13: filled hexagon) with a dim
+/// fg and no bg fill; returns (fg, bg) per cell.
 fn dim_cells(buf: &Buffer) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
     let mut cells = Vec::new();
     for cell in buf.content() {
-        if cell.symbol() == "\u{2b21}" {
+        if cell.symbol() == "\u{2b22}" && cell.bg == ratatui::style::Color::Reset {
             cells.push((cell.fg, cell.bg));
         }
     }
@@ -1377,12 +1378,17 @@ fn shown_from_caption(cap: &str) -> usize {
     digits.parse().unwrap_or(0)
 }
 
-/// v12: number of grid rows in a rendered panel — rows carrying calm-field
-/// idle hexes (the legend strip and caption carry no `\u{2b21}`).
+/// v12: number of grid rows in a rendered panel — glyph-dense rows
+/// (>= 10 map glyphs); the legend strip and caption carry far fewer.
 fn rows_of(buf: &Buffer, width: u16) -> usize {
     buf_rows(buf, width)
         .iter()
-        .filter(|l| l.contains('\u{2b21}'))
+        .filter(|l| {
+            l.chars()
+                .filter(|c| *c == '\u{2b22}' || *c == '\u{2b21}')
+                .count()
+                >= 10
+        })
         .count()
 }
 
@@ -1518,4 +1524,49 @@ fn experts_map_dot_legend() {
             .any(|l| l.contains("\u{2022} vram")),
         "narrow caption missing the folded dot legend"
     );
+}
+
+/// v13 task 1b (owner add-on): bigger glyphs + contiguous rows — idle
+/// field cells carry the FILLED hexagon (ember tiles keep it on the
+/// ember bg); grid rows pack contiguously with no blank spacer rows
+/// between map rows; coverage cap 3-8 unchanged.
+#[test]
+fn experts_map_glyph_size_rows() {
+    let app = experts_fixture(10240, 10240);
+    let buf = render_experts_panel(120, 12, &app);
+    // (1) Bigger glyphs: idle field cells (default bg) carry the filled
+    // hexagon, far beyond the single caption marker.
+    let filled_idle = buf
+        .content()
+        .iter()
+        .filter(|c| c.symbol() == "\u{2b22}" && c.bg == ratatui::style::Color::Reset)
+        .count();
+    assert!(
+        filled_idle > 20,
+        "idle field cells must carry the filled hexagon (got {filled_idle})"
+    );
+    // (2) Contiguous rows: grid rows (glyph-dense rows, >= 10 map glyphs)
+    // pack with no blank spacer rows between them.
+    let grid_row_idx: Vec<usize> = buf_rows(&buf, 120)
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            l.chars()
+                .filter(|c| *c == '\u{2b22}' || *c == '\u{2b21}')
+                .count()
+                >= 10
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert!(grid_row_idx.len() >= 3, "grid rows missing");
+    let run = grid_row_idx.last().unwrap() - grid_row_idx.first().unwrap() + 1;
+    assert_eq!(
+        run,
+        grid_row_idx.len(),
+        "blank spacer rows between grid rows: {grid_row_idx:?}"
+    );
+    // (3) Coverage cap 3-8 unchanged.
+    use basalt_tui::ui::experts_map::map_grid_rows;
+    assert_eq!(map_grid_rows(6, 118), 3, "short panel floors at 3 rows");
+    assert_eq!(map_grid_rows(40, 118), 8, "very tall panel caps at 8 rows");
 }

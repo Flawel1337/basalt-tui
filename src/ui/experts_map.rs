@@ -19,6 +19,10 @@
 //!   `• vram · • peer · • ram · • ssd`, no block glyphs) above the map
 //!   when the inner width is ≥ 60 cols; narrower maps fold the legend
 //!   into the caption.
+//! - Glyph size + row density (v13 owner add-on): idle field glyphs use
+//!   the FILLED hexagon (bigger read; ember tiles keep it on the ember
+//!   bg); grid rows pack contiguously — no blank spacer rows between map
+//!   rows — so the 3-8 row cap gives denser coverage per panel height.
 //! - Self-explaining caption: `{shown} of {total} experts sampled · R×C
 //!   grid · [tile] = hot (<1s, top decile) · shades = routed` where N is
 //!   the rows × inner stride coverage and R×C are the live grid
