@@ -488,3 +488,34 @@ EXPERTS MAP
 1280 of 10240 shown · [⬡] = hot (<1s) · brightness = routed (relative)
 (brackets = inverted ember tile; swatch colors per tier)
 ```
+
+### v12 — experts map selective ember + self-explaining caption (owner-picked A + caption fix, 2026-12-09)
+
+Owner: map looks too bright (ember fires everywhere); also asked what the
+coverage caption means — it only changes with window size, which reads as
+"frozen". Chosen direction A plus caption clarification.
+
+1. **Selective ember:** inverted tile (ember bg, dark fg hex) only when
+   `recent < 1.0s` AND the expert's window-routed is in the **top decile** of
+   the current sample; "hot" means hot, not "touched at all".
+2. **Calm field:** all other cells render as a **dim** single muted shade per
+   tier (no background fills); routed activity shown as 2-3 subtle glyph-shade
+   steps (dim → mid) within the tier hue.
+3. **Self-explaining caption:** `N of TOTAL experts sampled · R×C grid ·
+   [tile] = hot (<1s, top decile) · shades = routed` where N = rows × inner
+   cols (stride) and R×C are the live grid dimensions — the caption changes
+   with window size/height by construction and states why.
+4. **Legend strip unchanged:** inline swatches at inner ≥ 60, caption-carried
+   legend below that; empty experts_map still degrades to caption-only.
+5. **Tests:** ember selectivity on skewed routed data (only top-decile + recent
+   invert); dim shades present for non-hot cells; caption contains the grid
+   dimensions `R×C`; coverage N == rows × inner; empty-map degradation.
+6. Wireframe:
+```
+EXPERTS MAP
+█vram █peer █ram █ssd
+· · · [⬢] · · · · · [⬢] · · · · [⬢] · · · · · · [⬢] · · · · ·
+· · [⬢] · · · · · · · [⬢] · · · · · · · [⬢] · · · · · · · ·
+640 of 10240 experts sampled · 3×213 grid · [⬢] = hot · shades = routed
+(brackets = inverted tile; hexes dim per tier, 2-3 shade steps = routed)
+```
