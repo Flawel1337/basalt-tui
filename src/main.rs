@@ -245,7 +245,7 @@ async fn run(
         }
 
         if app.dirty && !app.frozen {
-            if let Err(e) = terminal.draw(|f| basalt_tui::ui::draw(&app, f)) {
+            if let Err(e) = terminal.draw(|f| basalt_tui::ui::draw(&mut app, f)) {
                 break Err(e).context("drawing frame");
             }
             app.dirty = false;
@@ -361,6 +361,19 @@ async fn run(
                             };
                             app.dirty = true;
                         }
+                        // r6: requests-table scrolling — the window moves
+                        // against the capped retained buffer; the renderer
+                        // clamps the offset to the visible viewport.
+                        KeyCode::Up => app.scroll_requests(-1),
+                        KeyCode::Down => app.scroll_requests(1),
+                        KeyCode::PageUp => {
+                            app.scroll_requests(-(basalt_tui::state::REQ_PAGE as isize))
+                        }
+                        KeyCode::PageDown => {
+                            app.scroll_requests(basalt_tui::state::REQ_PAGE as isize)
+                        }
+                        KeyCode::Home => app.scroll_requests_top(),
+                        KeyCode::End => app.scroll_requests_bottom(),
                         _ => {}
                     }
                 }

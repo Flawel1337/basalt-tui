@@ -40,7 +40,7 @@ pub fn inner(area: Rect) -> Rect {
 /// Persistent chrome: title bar → server-stats row → pinned hero
 /// strip → tab bar → active tab's content → footer keymap. The hero
 /// never changes as tabs flip; only the content band switches.
-pub fn draw(app: &App, f: &mut Frame) {
+pub fn draw(app: &mut App, f: &mut Frame) {
     let t = theme::theme(app.theme_idx);
     let root = f.area();
     f.render_widget(Block::default().style(Style::new().bg(t.bg).fg(t.fg)), root);
@@ -77,7 +77,7 @@ pub fn draw(app: &App, f: &mut Frame) {
 }
 
 /// Content band: the active tab's drill-down fills the remaining height.
-fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+fn render_content(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
     match app.view {
         View::Requests => requests::render(app, area, f, t),
         View::Slots => slots::render(app, area, f, t),
@@ -104,10 +104,11 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 /// Tab bar (mockup `.tabbar`): the four drill-down tabs with digit
 /// prefixes (matching the `1`–`4` keys); the active tab is highlighted
 /// (accent + bold + underline — the mockup's accent border-bottom), the
-/// rest stay dim. Badges ride only where the data exists in state:
-/// request count, GPU count, and the log warn/error count (mockup
-/// `.n` / `.warnbadge` pills). The right edge carries the dimmer
-/// quick-hint pair, dropped first on narrow rows.
+/// rest stay dim. Badges ride only where the data exists in state and
+/// the tab earns one: Hardware GPU count and the Logs warn/error count
+/// (mockup `.n` / `.warnbadge` pills); Requests stays badge-free (r6
+/// owner feedback) and Slots has none in the mockup. The right edge
+/// carries the dimmer quick-hint pair, dropped first on narrow rows.
 fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let warns = app
@@ -121,11 +122,10 @@ fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         })
         .count();
     // Per-tab badge: (text, is_warning) — only where state has data.
+    // r6: Requests carries no count badge (owner feedback); the other
+    // tabs keep their data-driven badges.
     let badges: [(Option<String>, bool); 4] = [
-        (
-            (!inst.requests.is_empty()).then(|| inst.requests.len().to_string()),
-            false,
-        ),
+        (None, false), // Requests: badge-free per r6 owner feedback.
         (None, false), // Slots: no badge in the mockup.
         (
             (!inst.gpus.is_empty()).then(|| inst.gpus.len().to_string()),
@@ -376,6 +376,8 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ("1-4", "switch tabs (Requests/Slots/Hardware/Logs)"),
         ("w", "logs: warnings-only (in Logs tab)"),
         ("/", "filter requests by text"),
+        ("\u{2191}\u{2193} PgUp/PgDn", "scroll requests list"),
+        ("Home / End", "requests: top / bottom"),
         ("u", "unload or load model"),
         ("x", "evict conversation cache"),
         ("b", "open instance URL in browser"),

@@ -6,6 +6,14 @@ use serde_json::Value;
 /// Sparkline history depth (samples).
 pub const RING_CAP: usize = 120;
 
+/// r6: fixed cap on retained requests — bounds RAM no matter how much
+/// history the endpoint serves; the requests table scrolls against this
+/// capped buffer.
+pub const MAX_RETAINED_REQUESTS: usize = 500;
+
+/// r6: rows scrolled per PageUp/PageDown in the requests table.
+pub const REQ_PAGE: usize = 10;
+
 /// Fixed-capacity FIFO ring buffer: `push` evicts the oldest when full.
 #[derive(Debug, Clone)]
 pub struct Ring<T> {
@@ -322,6 +330,9 @@ pub struct App {
     pub rings: Rings,
     pub status: Option<String>,
     pub help: bool,
+    /// r6: requests-table scroll window — index of the first visible row
+    /// into the filtered request list (clamped to the viewport at draw).
+    pub req_scroll: usize,
     /// Request filter text (edited with `/`).
     pub filter: String,
     /// True while the filter input is being edited.
@@ -343,6 +354,7 @@ impl App {
             rings: Rings::new(),
             status: None,
             help: false,
+            req_scroll: 0,
             filter: String::new(),
             filtering: false,
             log_filter: LogFilter::All,
@@ -413,7 +425,11 @@ impl App {
             .get("hardware")
             .and_then(|h| h.get("ram_total"))
             .and_then(|c| c.as_f64());
+        // r6: cap retained requests so RAM stays bounded; the oldest
+        // (beyond-cap) entries are dropped — `extract_requests` serves
+        // newest first.
         inst.requests = extract_requests(v);
+        inst.requests.truncate(MAX_RETAINED_REQUESTS);
         inst.experts_map = v.get("experts_map").map(|m| ExpertsMap {
             total: m.get("total").and_then(|x| x.as_u64()).unwrap_or(0),
             window_s: m.get("window_s").and_then(|x| x.as_f64()).unwrap_or(0.0),
@@ -574,6 +590,31 @@ impl App {
                         .contains(&q)
             })
             .collect()
+    }
+
+    /// r6: scroll the requests table window by `delta` rows (negative =
+    /// toward newer/top). Clamped to the filtered buffer length so the
+    /// offset always names a real row; the renderer further clamps to the
+    /// visible viewport when it draws.
+    pub fn scroll_requests(&mut self, delta: isize) {
+        let len = self.filtered_requests().len();
+        let max = len.saturating_sub(1);
+        let next = (self.req_scroll as isize + delta).clamp(0, max as isize);
+        self.req_scroll = next as usize;
+        self.dirty = true;
+    }
+
+    /// r6: jump the requests window to the top (newest) row.
+    pub fn scroll_requests_top(&mut self) {
+        self.req_scroll = 0;
+        self.dirty = true;
+    }
+
+    /// r6: jump the requests window to the bottom (oldest) row.
+    pub fn scroll_requests_bottom(&mut self) {
+        let len = self.filtered_requests().len();
+        self.req_scroll = len.saturating_sub(1);
+        self.dirty = true;
     }
 
     /// Log lines passing the active filter.
@@ -752,6 +793,22 @@ mod tests {
         assert_eq!(r.len(), RING_CAP);
         assert_eq!(r.values().first(), Some(&80.0)); // 200-120 oldest kept
         assert_eq!(r.last(), Some(&199.0));
+    }
+
+    /// r6: retained requests are capped — no matter how much history the
+    /// endpoint serves, at most MAX_RETAINED_REQUESTS stay in RAM.
+    #[test]
+    fn apply_metrics_caps_retained_requests() {
+        let mut app = App::new(vec![Instance::new("a", "http://a.invalid")]);
+        let requests: Vec<Value> = (0..600)
+            .map(|i| serde_json::json!({ "id": format!("req-{i}"), "prompt_tokens": i }))
+            .collect();
+        app.apply_metrics(0, &serde_json::json!({ "requests": requests }));
+        assert_eq!(
+            app.instances[0].requests.len(),
+            MAX_RETAINED_REQUESTS,
+            "retained requests must respect the RAM cap"
+        );
     }
 
     fn sample_metrics() -> Value {

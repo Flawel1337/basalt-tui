@@ -1,7 +1,12 @@
 //! REQUESTS tab: recent-requests table (flexing) above a bottom band
 //! with "Last request" and "Session totals" panels (1-col gutter).
 //! Status pills are colour-coded: generating (accent), done (good),
-//! queued (dim). The table fills the band — no top-aligned dead space.
+//! queued (dim). r6: the table fills the content band — a keyboard-
+//! scrollable window over the capped retained-request buffer, with a
+//! position indicator in the panel title and mock-aligned columns
+//! (# / Model / Prompt / Compl / Total / Decode / TTFT / Status) where
+//! the Model column flexes to absorb slack and the rest drop only when
+//! the width genuinely cannot carry them.
 
 use ratatui::{
     Frame,
@@ -16,7 +21,7 @@ use crate::state::{App, RequestInfo};
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
-pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+pub fn render(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
     // The filter input row only exists while filtering; the rest flexes.
     let content_area = if app.filtering {
         let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area);
@@ -32,115 +37,126 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         area
     };
 
-    // Table band (flexes) + bottom panel band (fixed 7 rows).
+    // Table band (flexes to fill the content area — r6 full-height
+    // usage) + bottom panel band (fixed 7 rows).
     let bands = Layout::vertical([Constraint::Min(0), Constraint::Length(7)]).split(content_area);
-    let shown = app.filtered_requests();
 
     // --- Table panel -----------------------------------------------------
+    // r6 scroll window: the header row eats one interior line; the rest
+    // is the viewport. The stored offset is clamped to a full viewport
+    // and persisted, so scrolling always starts from the displayed
+    // window and operates against the capped retained buffer.
+    let inner = crate::ui::inner(bands[0]);
+    let visible = inner.height.saturating_sub(1) as usize;
+    let off = app
+        .req_scroll
+        .min(app.filtered_requests().len().saturating_sub(visible));
+    app.req_scroll = off;
+    let shown = app.filtered_requests();
+    let total = shown.len();
+
+    let title = if total == 0 {
+        "RECENT REQUESTS \u{2014} no requests yet".to_string()
+    } else {
+        // r6 position indicator (mockup `.sect-hint` style); the scroll
+        // keys ride along while the list overflows the viewport.
+        let (first, last) = (off + 1, (off + visible).min(total));
+        if total > visible {
+            format!(
+                "RECENT REQUESTS \u{2014} {first}\u{2013}{last} of {total} \u{00b7} \u{2191}/\u{2193} scroll"
+            )
+        } else {
+            format!("RECENT REQUESTS \u{2014} {first}\u{2013}{last} of {total}")
+        }
+    };
     f.render_widget(
-        widgets::panel(
-            format!("RECENT REQUESTS — {} shown", shown.len()),
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent2),
-        ),
+        widgets::panel(title, Style::new().fg(t.panel), Style::new().fg(t.accent2)),
         bands[0],
     );
-    let inner = crate::ui::inner(bands[0]);
-    // v8 width tiers: left columns TIME(9) ID(7) SLOT(4) ENDPOINT(capped
-    // 18, ellipsis via truncate_pad); the numeric block is LEFT-ALIGNED at
-    // a fixed inner column — columns append rightward per tier, and a
-    // colour-coded STATUS pill closes every tier. Missing values render
-    // `\u{2014}`. Tier thresholds account for the chrome inset: the panel
-    // zone is the terminal width minus 2 (1-col padding each side), so
-    // 138/118/98 keep the v8 tiers at 140/120/100-col terminals.
-    let (headers, widths): (Vec<&str>, Vec<usize>) = match area.width {
-        w if w >= 138 => (
+    // r6 responsive columns (mock `.tbl` column set): the fixed block
+    // keeps mock-true widths; MODEL flexes (absorbs all slack — a wider
+    // terminal gets a wider model column, never a dropped one). Tier
+    // thresholds account for the chrome inset: the panel zone is the
+    // terminal width minus 2 (1-col padding each side), so 78 keeps the
+    // full set at 80-col terminals; below that, columns drop only when
+    // the width genuinely cannot carry them (latency stays visible in
+    // the Last request panel).
+    let (headers, widths, model_flex): (Vec<&str>, Vec<usize>, bool) = match area.width {
+        w if w >= 78 => (
             vec![
-                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
-                "HIT%", "STATUS",
+                "#", "MODEL", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
             ],
-            vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6, 5, 13],
+            vec![7, 15, 7, 7, 7, 7, 6, 13],
+            true,
         ),
-        w if w >= 118 => (
-            vec![
-                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
-                "STATUS",
-            ],
-            vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6, 13],
+        w if w >= 56 => (
+            vec!["#", "PROMPT", "COMPL", "TOTAL", "DECODE", "STATUS"],
+            vec![7, 7, 7, 7, 7, 13],
+            false,
         ),
-        w if w >= 98 => (
-            vec![
-                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "STATUS",
-            ],
-            vec![9, 7, 4, 24, 7, 7, 6, 13],
-        ),
-        // <100: SLOT/ENDPOINT drop; a 7-wide spacer keeps the numeric
-        // block at inner col 26.
         _ => (
-            vec!["TIME", "ID", "", "OUT", "TOK/S", "STATUS"],
-            vec![9, 7, 7, 7, 7, 13],
+            vec!["#", "PROMPT", "DECODE", "STATUS"],
+            vec![7, 7, 7, 13],
+            false,
         ),
+    };
+    // MODEL flex width: whatever the fixed block + spacing leave over
+    // (never below the tier minimum of 15).
+    let model_w = if model_flex {
+        let fixed: usize = widths
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| headers[*i] != "MODEL")
+            .map(|(_, w)| *w)
+            .sum();
+        (inner.width as usize)
+            .saturating_sub(fixed + widths.len() - 1)
+            .max(15)
+    } else {
+        0
     };
     let rows: Vec<Row> = shown
         .iter()
+        .skip(off)
+        .take(visible)
         .map(|r| {
             // Cell widths mirror the tier grammar above; every cell is
-            // truncate_pad'd so overflow gets an ellipsis (v8 rule).
+            // padded to its column (overflow gets an ellipsis), with the
+            // numeric block right-aligned (mock `.num`).
             let mut cells: Vec<Cell> = Vec::new();
-            let narrow = area.width < 98;
-            cells.push(styled_cell(
-                widgets::truncate_pad(&format::clock(r.time), 9),
-                t,
-            ));
             cells.push(styled_cell(widgets::truncate_pad(&r.id, 7), t));
-            if !narrow {
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.slot, |s| format!("s{s}")), 4),
-                    t,
-                ));
-                cells.push(styled_cell(widgets::truncate_pad(&r.path, 24), t));
-            } else {
-                // Narrow tier: SLOT/ENDPOINT drop; a blank spacer keeps the
-                // numeric block at inner col 26.
-                cells.push(styled_cell(widgets::truncate_pad("", 7), t));
+            if model_flex {
+                cells.push(Cell::from(Span::styled(
+                    widgets::truncate_pad(&model_name(app), model_w),
+                    Style::new().fg(t.accent2),
+                )));
             }
-            // Numeric block (left-aligned at the fixed column above).
-            cells.push(styled_cell(
-                widgets::truncate_pad(&format::dash_or(r.output_tokens, format::count), 7),
+            cells.push(num_cell(
+                format::dash_or(r.prompt_tokens, format::count),
+                7,
                 t,
             ));
-            cells.push(styled_cell(
-                widgets::truncate_pad(
-                    &format::dash_or(r.decode_tok_s, |x| format::tok_s(Some(x))),
+            if headers.contains(&"COMPL") {
+                cells.push(num_cell(
+                    format::dash_or(r.output_tokens, format::count),
                     7,
-                ),
+                    t,
+                ));
+            }
+            if headers.contains(&"TOTAL") {
+                let total_tok = match (r.prompt_tokens, r.output_tokens) {
+                    (Some(p), Some(c)) => Some(p + c),
+                    _ => None,
+                };
+                cells.push(num_cell(format::dash_or(total_tok, format::count), 7, t));
+            }
+            cells.push(num_cell(
+                format::dash_or(r.decode_tok_s, |x| format::tok_s(Some(x))),
+                7,
                 t,
             ));
-            if !narrow {
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.duration_s, format::duration), 6),
-                    t,
-                ));
-            }
-            if area.width >= 118 {
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.prompt_tokens, format::k_tokens), 7),
-                    t,
-                ));
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.reused, format::k_tokens), 7),
-                    t,
-                ));
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.ttft_s, format::ttft), 6),
-                    t,
-                ));
-            }
-            if area.width >= 138 {
-                cells.push(styled_cell(
-                    widgets::truncate_pad(&format::dash_or(r.hit_rate, format::hit_pct), 5),
-                    t,
-                ));
+            if headers.contains(&"TTFT") {
+                cells.push(num_cell(format::dash_or(r.ttft_s, format::ttft), 6, t));
             }
             // Colour-coded status pill.
             let (glyph, label, color) = status_pill(r, t);
@@ -151,19 +167,33 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Row::new(cells)
         })
         .collect();
+    // Table constraints carry the flexed MODEL width (the tier list
+    // keeps the 15-col minimum; the flex value replaces it so the row
+    // spans the full panel interior).
+    let table_widths: Vec<usize> = if model_flex {
+        widths
+            .iter()
+            .enumerate()
+            .map(|(i, w)| if headers[i] == "MODEL" { model_w } else { *w })
+            .collect()
+    } else {
+        widths.clone()
+    };
     let table = Table::new(
         rows,
-        widths
+        table_widths
             .iter()
             .map(|w| Constraint::Length(*w as u16))
             .collect::<Vec<_>>(),
     )
-    .header(Row::new(headers.iter().zip(widths.iter()).map(|(h, w)| {
-        Cell::from(Span::styled(
-            widgets::truncate_pad(h, *w),
-            Style::new().fg(t.dim),
-        ))
-    })))
+    .header(Row::new(headers.iter().zip(table_widths.iter()).map(
+        |(h, w)| {
+            Cell::from(Span::styled(
+                widgets::truncate_pad(h, *w),
+                Style::new().fg(t.dim),
+            ))
+        },
+    )))
     .column_spacing(1);
     f.render_widget(table, inner);
 
@@ -175,10 +205,11 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     ])
     .split(bands[1]);
 
-    // Last request (most recent shown row); the title carries the id
-    // in mockup style (#N) so the row-count helper stays unambiguous.
+    // Last request (most recent shown row — the list is newest-first,
+    // so that is `first()`); the title carries the id in mockup style
+    // (#N) so the row-count helper stays unambiguous.
     let last_title = shown
-        .last()
+        .first()
         .map(|r| format!("Last request · #{}", r.id.trim_start_matches("req-")))
         .unwrap_or_else(|| "Last request".to_string());
     f.render_widget(
@@ -191,7 +222,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     );
     let li = crate::ui::inner(bottom[0]);
     let mut last_lines: Vec<Line> = Vec::new();
-    match shown.last() {
+    match shown.first() {
         Some(r) => {
             let inst = app.active_instance();
             last_lines.push(kv(
@@ -292,6 +323,48 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 /// Styled table cell: value in `t.fg` by default.
 fn styled_cell(value: String, t: &Theme) -> Cell<'static> {
     Cell::from(Span::styled(value, Style::new().fg(t.fg)))
+}
+
+/// Right-aligned numeric cell (mock `.num`): the value is truncated to
+/// `w` display columns with an ellipsis if needed, then padded on the
+/// left so it sits flush right.
+fn num_cell(value: String, w: usize, t: &Theme) -> Cell<'static> {
+    let width = unicode_width::UnicodeWidthStr::width(value.as_str());
+    let text = if width > w {
+        if w >= 2 {
+            let budget = w - 1;
+            let mut out = String::new();
+            let mut used = 0usize;
+            for c in value.chars() {
+                let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                if used + cw > budget {
+                    break;
+                }
+                out.push(c);
+                used += cw;
+            }
+            out.push('\u{2026}');
+            out
+        } else {
+            value.chars().take(w).collect()
+        }
+    } else {
+        value
+    };
+    let pad = w.saturating_sub(unicode_width::UnicodeWidthStr::width(text.as_str()));
+    Cell::from(Span::styled(
+        format!("{}{}", " ".repeat(pad), text),
+        Style::new().fg(t.fg),
+    ))
+}
+
+/// Model name for the flexing MODEL column: the active instance's model
+/// (mockup shows the model per row), `\u{2014}` when not loaded yet.
+fn model_name(app: &App) -> String {
+    app.active_instance()
+        .model
+        .clone()
+        .unwrap_or_else(|| "\u{2014}".into())
 }
 
 /// Status pill per request: done (finished), generating (in flight with
