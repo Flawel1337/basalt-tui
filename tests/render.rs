@@ -15,7 +15,7 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use serde_json::json;
 
 /// Render one app state through the full draw path into a TestBuffer.
-fn render(app: &App, width: u16, height: u16) -> Buffer {
+fn render(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
     term.draw(|f| ui::draw(app, f)).expect("draw");
     term.backend().buffer().clone()
@@ -175,7 +175,7 @@ fn draw_renders_hero_tabbar_and_active_content() {
     let mut app = populated_app();
     for view in View::ALL {
         app.view = view;
-        let text = buf_text(&render(&app, 100, 30));
+        let text = buf_text(&render(&mut app, 100, 30));
         // Pinned hero: all four tiles on every tab.
         for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
             assert!(text.contains(tile), "hero tile {tile} missing for {view:?}");
@@ -204,7 +204,7 @@ fn draw_renders_hero_tabbar_and_active_content() {
 fn tab_bar_marks_active_tab() {
     let mut app = populated_app();
     app.view = View::Hardware;
-    let buf = render(&app, 100, 30);
+    let buf = render(&mut app, 100, 30);
     // Tab-bar row: root inset(1) + title(1) + stats(1) + hero(4) => row 7.
     let row = 7 * 100;
     let row_text: String = buf.content()[row..row + 100]
@@ -240,8 +240,8 @@ fn tab_bar_marks_active_tab() {
 /// badges, and the footer keymap strip.
 #[test]
 fn sticky_header_matches_mockup_frame() {
-    let app = populated_app();
-    let buf = render(&app, 140, 40);
+    let mut app = populated_app();
+    let buf = render(&mut app, 140, 40);
     let rows = buf_rows(&buf, 140);
     // Title row (mockup `.titlebar`): brand left, endpoint + dot right.
     let title = &rows[1];
@@ -331,7 +331,7 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
         let mut app = populated_app();
         for view in View::ALL {
             app.view = view;
-            let buf = render(&app, width, height);
+            let buf = render(&mut app, width, height);
             let rows = buf_rows(&buf, width);
             // Title row (identity only): root inset(1) => row 1.
             let title_row = &rows[1];
@@ -414,8 +414,8 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
 /// table; other tabs' panels stay out of the content band.
 #[test]
 fn dashboard_requests_tab_renders_chrome() {
-    let app = populated_app(); // default view: Requests
-    let buf = render(&app, 120, 32);
+    let mut app = populated_app(); // default view: Requests
+    let buf = render(&mut app, 120, 32);
     let text = buf_text(&buf);
     // Pinned hero tiles with live values.
     for expected in [
@@ -465,7 +465,7 @@ fn dashboard_requests_tab_renders_chrome() {
 fn dashboard_logs_tab_renders() {
     let mut app = populated_app();
     app.view = View::Logs;
-    let buf = render(&app, 120, 32);
+    let buf = render(&mut app, 120, 32);
     let text = buf_text(&buf);
     assert!(text.contains("warnings-only"), "logs status bar missing");
     for expected in ["model loaded", "cache evicted", "request failed"] {
@@ -491,7 +491,7 @@ fn dashboard_logs_warnings_filter() {
     let mut app = populated_app();
     app.view = View::Logs;
     app.log_filter = LogFilter::Warnings;
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("warnings-only"), "mode label missing");
     assert!(text.contains("cache evicted") && text.contains("request failed"));
     assert!(
@@ -506,11 +506,11 @@ fn dashboard_with_filter() {
     let mut app = populated_app();
     app.filtering = true;
     app.filter = "chat".into();
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("chat_"), "filter prompt row missing");
     assert!(
-        text.contains("RECENT REQUESTS — 1 shown"),
-        "filtered count wrong"
+        text.contains("RECENT REQUESTS — 1–1 of 1"),
+        "filtered window title wrong"
     );
     assert!(text.contains("req-aaa"), "matching request row missing");
     assert!(!text.contains("req-bbb"), "non-matching request row leaked");
@@ -521,9 +521,9 @@ fn dashboard_with_filter() {
 fn dashboard_without_filter() {
     let mut app = populated_app();
     app.filtering = false;
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(
-        text.contains("RECENT REQUESTS — 2 shown"),
+        text.contains("RECENT REQUESTS — 1–2 of 2"),
         "panel title missing"
     );
     assert!(text.contains("req-aaa") && text.contains("req-bbb"));
@@ -537,14 +537,14 @@ fn dashboard_without_filter() {
 /// placeholders, no panic).
 #[test]
 fn dashboard_empty_data() {
-    let app = empty_app();
-    let text = buf_text(&render(&app, 120, 32));
+    let mut app = empty_app();
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(!text.trim().is_empty(), "empty dashboard drew nothing");
     for expected in [
         "empty",
         "DECODE",
         "PREFILL",
-        "RECENT REQUESTS — 0 shown",
+        "RECENT REQUESTS — no requests yet",
         // Hero pending states (label + pending value + sub-line).
         "pending... VRAM",
         "awaiting data",
@@ -565,7 +565,7 @@ fn dashboard_empty_data() {
 fn dashboard_empty_data_with_logs() {
     let mut app = empty_app();
     app.view = View::Logs;
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(
         text.contains("No log lines (waiting for /api/logs...)"),
         "logs pending placeholder missing"
@@ -576,8 +576,8 @@ fn dashboard_empty_data_with_logs() {
 /// the active tab's content all render (no stacked zones).
 #[test]
 fn dashboard_mid_width_renders_chrome() {
-    let app = populated_app();
-    let text = buf_text(&render(&app, 90, 30));
+    let mut app = populated_app();
+    let text = buf_text(&render(&mut app, 90, 30));
     for expected in ["DECODE", "PREFILL", "EXPERTS", "GPU", "RECENT REQUESTS"] {
         assert!(text.contains(expected), "missing {expected:?} at 90 cols");
     }
@@ -592,14 +592,14 @@ fn dashboard_mid_width_renders_chrome() {
 /// Narrow (<80 cols): compact single-column fallback.
 #[test]
 fn dashboard_narrow_compact_fallback() {
-    for app in [empty_app(), populated_app()] {
-        let text = buf_text(&render(&app, 60, 16));
+    for mut app in [empty_app(), populated_app()] {
+        let text = buf_text(&render(&mut app, 60, 16));
         assert!(!text.trim().is_empty(), "compact fallback drew nothing");
         assert!(text.contains("q/^C quit"), "compact keymap hint missing");
     }
     // Populated compact shows the hero metrics in single column.
-    let app = populated_app();
-    let text = buf_text(&render(&app, 60, 16));
+    let mut app = populated_app();
+    let text = buf_text(&render(&mut app, 60, 16));
     assert!(
         text.contains("DECODE 250.5 tok/s"),
         "compact decode line missing"
@@ -619,7 +619,7 @@ fn dashboard_multi_instance_and_help() {
         &serde_json::json!({"engine": {"model": "M1"}, "totals": {"requests": 1, "prompt": 2, "written": 3, "since": 4}}),
     );
     app.cycle_instance(1);
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(
         text.contains("desktop") && text.contains("laptop"),
         "instance dots missing"
@@ -627,7 +627,7 @@ fn dashboard_multi_instance_and_help() {
     assert!(text.contains("laptop"), "active instance name missing");
 
     app.help = true;
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("basalt-tui keys"), "help overlay missing");
     assert!(text.contains("switch tabs"), "help keymap outdated");
 }
@@ -651,7 +651,7 @@ fn help_popup_interior_solid_bg_two_palettes() {
         );
         app.theme_idx = theme_idx;
         app.help = true;
-        let buf = render(&app, 120, 30);
+        let buf = render(&mut app, 120, 30);
         let t = basalt_tui::ui::theme::THEMES[theme_idx];
 
         // Popup rect math — must mirror ui::help() exactly.
@@ -677,13 +677,17 @@ fn help_popup_interior_solid_bg_two_palettes() {
                     "theme {}: popup interior cell ({x},{y}) lacks explicit bg == t.bg",
                     t.name
                 );
-                // Symbols: help text (ASCII + the \u{00b7} status separator)
-                // or cleared spaces — dashboard glyphs (hexes, bars,
-                // block shades) must not bleed through the overlay.
+                // Symbols: help text (ASCII + the \u{00b7} status separator
+                // + the \u{2191}/\u{2193} scroll-key glyphs) or cleared
+                // spaces — dashboard glyphs (hexes, bars, block shades)
+                // must not bleed through the overlay.
                 let sym = cell.symbol();
                 assert!(
-                    sym.chars()
-                        .all(|c| c.is_ascii_graphic() || c == ' ' || c == '\u{00b7}'),
+                    sym.chars().all(|c| c.is_ascii_graphic()
+                        || c == ' '
+                        || c == '\u{00b7}'
+                        || c == '\u{2191}'
+                        || c == '\u{2193}'),
                     "theme {}: popup interior cell ({x},{y}) carries non-help symbol {sym:?}",
                     t.name
                 );
@@ -712,7 +716,7 @@ fn help_popup_interior_solid_bg_two_palettes() {
 fn experts_map_grid_and_stride_caption() {
     let mut app = populated_app();
     app.view = View::Hardware; // the mosaic lives in the Hardware tab
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel title missing");
     // v12 self-explaining caption: "N of TOTAL experts sampled" +
     // grid dims + hot/shades legend.
@@ -764,7 +768,7 @@ fn experts_map_rows_adapt_to_height() {
     // zone shows the adaptive grid + caption.
     let mut app = experts_fixture(10240, 10240);
     app.view = View::Hardware;
-    let text = buf_text(&render(&app, 120, 30));
+    let text = buf_text(&render(&mut app, 120, 30));
     assert!(text.contains("experts sampled"), "adaptive caption missing");
 }
 
@@ -773,7 +777,7 @@ fn experts_map_rows_adapt_to_height() {
 fn experts_map_empty_caption_only() {
     let mut app = empty_app(); // no experts_map at all
     app.view = View::Hardware; // the mosaic lives in the Hardware tab
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("EXPERTS MAP"), "map panel missing");
     assert!(
         text.contains("no sampled experts yet..."),
@@ -794,7 +798,7 @@ fn experts_map_empty_caption_only() {
 /// the Hardware tab's full panel).
 #[test]
 fn hero_gpu_tile_tight_units() {
-    let text = buf_text(&render(&populated_app(), 120, 32));
+    let text = buf_text(&render(&mut populated_app(), 120, 32));
     // GPU tile: prominent temp value via the shared formatter…
     assert!(
         text.contains("64\u{b0}C"),
@@ -823,7 +827,7 @@ fn hero_tiles_render_history_graphs() {
         app.rings.decode.push(50.0 + (i % 10) as f64 * 20.0);
         app.rings.prefill.push(500.0 + (i % 7) as f64 * 100.0);
     }
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     // Distinct ramp blocks across the sparkline rows (shape, not flat).
     let distinct: std::collections::HashSet<char> = text
         .chars()
@@ -848,7 +852,7 @@ fn hardware_panel_renders_merged_rows_v7() {
         app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
         app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
     }
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     assert!(text.contains("CPU"), "cpu gauge/row missing");
     assert!(text.contains("RAM"), "ram gauge/row missing");
     // v7: the separate history section is gone (the max-label rule is
@@ -878,7 +882,7 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
         app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
     }
     for width in [90u16, 120, 140] {
-        let buf = render(&app, width, 40);
+        let buf = render(&mut app, width, 40);
         // buf_text is flat: chunk it back into dashboard rows of `width`.
         for row in buf_text(&buf)
             .chars()
@@ -998,7 +1002,7 @@ fn has_ramp(line: &str) -> bool {
 fn hardware_tab_gauges_and_mosaic_share_band() {
     let mut app = twelve_requests_app();
     app.view = View::Hardware;
-    let buf = render(&app, 120, 34);
+    let buf = render(&mut app, 120, 34);
     let text = buf_text(&buf);
     assert!(text.contains("GPU0"), "GPU gauge row missing");
     assert!(text.contains("CPU"), "CPU panel missing");
@@ -1085,7 +1089,7 @@ fn experts_map_blocks_glyph_mode() {
     app.view = View::Hardware; // the mosaic lives in the Hardware tab
     assert_eq!(app.map_glyphs, widgets_hex_default());
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
-    let text = buf_text(&render(&app, 120, 32));
+    let text = buf_text(&render(&mut app, 120, 32));
     // Inline legend strip: dot markers per tier (v13).
     for expected in [
         "\u{2022} vram",
@@ -1120,82 +1124,65 @@ fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
 /// SLOT/ENDPOINT shown, 26 without).
 #[test]
 fn requests_table_width_tiers() {
-    let app = twelve_requests_app();
-    for (cols, expect, absent) in [
-        (140usize, &["PROMPT", "CACHE", "TTFT", "HIT%"][..], &[][..]),
-        (120, &["PROMPT", "CACHE", "TTFT"][..], &["HIT%"][..]),
-        (
-            100,
-            &["OUT", "TOK/S", "DUR"][..],
-            &["PROMPT", "CACHE", "TTFT", "HIT%"][..],
-        ),
-        (80, &["OUT", "TOK/S"][..], &["SLOT", "ENDPOINT", "DUR"][..]),
-    ] {
-        let buf = render(&app, cols as u16, 34);
+    let mut app = twelve_requests_app();
+    // r6: the full mock column set (# / Model / Prompt / Compl / Total /
+    // Decode / TTFT / Status) renders from 80-col terminals up — MODEL
+    // flexes with the available width instead of dropping, so the
+    // numeric columns stay put and the mock set survives every tier.
+    for cols in [140usize, 120, 100, 80] {
+        let buf = render(&mut app, cols as u16, 34);
         let lines = buf_rows(&buf, cols as u16);
         let header = lines
             .iter()
-            .find(|l| l.contains("TIME"))
+            .find(|l| l.contains("MODEL"))
             .unwrap_or_else(|| panic!("{cols} cols: header row missing"));
-        for col in expect {
+        for col in [
+            "#", "MODEL", "PROMPT", "COMPL", "TOTAL", "DECODE", "TTFT", "STATUS",
+        ] {
             assert!(
                 header.contains(col),
                 "{cols} cols missing {col}: {header:?}"
-            );
-        }
-        for col in absent {
-            assert!(
-                !header.contains(col),
-                "{cols} cols must not show {col}: {header:?}"
             );
         }
         let row = lines
             .iter()
             .find(|l| l.contains("req-00"))
             .unwrap_or_else(|| panic!("{cols} cols: req-00 row missing"));
-        let start = if cols >= 100 { 48 } else { 26 };
-        assert!(
-            numeric_block_starts_at(row, start),
-            "{cols} cols: numeric block must start at col {start}: {row:?}"
-        );
-        // Tier-specific data values render in the row (not just headers):
-        // OUT/TOK/S at every tier, DUR from 100, K-notation + hit% at 140.
-        assert!(
-            row.contains("100"),
-            "{cols} cols: OUT value missing: {row:?}"
-        );
-        assert!(
-            row.contains("200.0"),
-            "{cols} cols: TOK/S value missing: {row:?}"
-        );
-        if cols >= 100 {
+        // Mock-true data values at every tier (comma counts, one-decimal
+        // decode, TTFT with unit suffix).
+        for val in ["117,898", "100", "200.0", "0.34s"] {
             assert!(
-                row.contains("3.5 s"),
-                "{cols} cols: DUR value missing: {row:?}"
+                row.contains(val),
+                "{cols} cols: value {val:?} missing: {row:?}"
             );
         }
-        if cols >= 140 {
-            assert!(
-                row.contains("117.9K"),
-                "140 cols: K-notation missing: {row:?}"
-            );
-            assert!(row.contains("89%"), "140 cols: hit% missing: {row:?}");
-        }
+        // MODEL flex: PROMPT starts right after the flexed model
+        // column — inner col 7 + 1 + model_w + 1, model_w = inner - 61
+        // (fixed block 54 + 7 spacing cols), inner = cols - 4.
+        let inner = cols - 4;
+        let model_w = inner.saturating_sub(61).max(15);
+        let prompt_at = model_w + 9;
+        assert!(
+            numeric_block_starts_at(header, prompt_at),
+            "{cols} cols: PROMPT column must start at inner col {prompt_at}: {header:?}"
+        );
     }
 }
 
-/// v8: ENDPOINT capped at 24 chars, truncated with an ellipsis.
+/// r6: the endpoint rides the Last request panel (the table's MODEL
+/// column flexes instead of carrying paths) — a long path there
+/// truncates with an ellipsis.
 #[test]
 fn endpoint_truncates_with_ellipsis() {
     let mut app = twelve_requests_app();
     app.active_instance_mut().requests[0].path =
         "/v1/chat/completions/very/long/path/example/here".into();
-    let buf = render(&app, 120, 34);
+    let buf = render(&mut app, 120, 34);
     let lines = buf_rows(&buf, 120);
     let row = lines
         .iter()
-        .find(|l| l.contains("req-00"))
-        .expect("req-00 row missing");
+        .find(|l| l.contains("endpoint"))
+        .expect("Last request endpoint row missing");
     assert!(
         row.contains('\u{2026}'),
         "endpoint ellipsis missing: {row:?}"
@@ -1220,8 +1207,14 @@ fn numeric_block_starts_at(line: &str, col: usize) -> bool {
 
 /// v6: one instance with a full 12-request ring buffer (the fill ceiling).
 fn twelve_requests_app() -> App {
+    n_requests_app(12)
+}
+
+/// r6: one instance with `n` synthetic requests (ids req-00..), for
+/// scroll-window and cap tests.
+fn n_requests_app(n: usize) -> App {
     let mut app = populated_app();
-    app.active_instance_mut().requests = (0..12)
+    app.active_instance_mut().requests = (0..n as i64)
         .map(|i| RequestInfo {
             id: format!("req-{i:02}"),
             path: "/v1/chat/completions".into(),
@@ -1267,16 +1260,18 @@ fn find_row(rows: &[String], needle: &str) -> Option<usize> {
 
 /// The Requests tab is the flexible content: at a 34-row terminal the
 /// full ring renders inside the band and the footer stays bottom-anchored.
+/// r6: the panel title carries the scroll-window position indicator.
 #[test]
 fn requests_tab_fills_content_band_34_rows() {
-    let app = twelve_requests_app();
-    let buf = render(&app, 120, 34);
+    let mut app = twelve_requests_app();
+    let buf = render(&mut app, 120, 34);
     let text = buf_text(&buf);
     let rows = buf_rows(&buf, 120);
 
-    // Full ring advertised and rendered.
+    // Full ring advertised and rendered (12 fit the viewport, so the
+    // title shows the whole range without the scroll hint).
     assert!(
-        text.contains("RECENT REQUESTS — 12 shown"),
+        text.contains("RECENT REQUESTS — 1–12 of 12"),
         "requests panel title wrong"
     );
     let req_rows = request_row_count(&buf, 120);
@@ -1300,9 +1295,9 @@ fn requests_tab_fills_content_band_34_rows() {
 /// the footer bottom-anchored at every height.
 #[test]
 fn tall_terminal_shows_all_12_requests() {
-    let app = twelve_requests_app();
+    let mut app = twelve_requests_app();
     for height in [40u16, 44, 48, 60] {
-        let buf = render(&app, 120, height);
+        let buf = render(&mut app, 120, height);
         let text = buf_text(&buf);
         for i in 0..12 {
             assert!(
@@ -1323,13 +1318,109 @@ fn tall_terminal_shows_all_12_requests() {
     }
 }
 
+/// r6: the scroll window shows exactly one viewport of rows with a
+/// position indicator, and keyboard scrolling moves the window against
+/// the retained buffer (clamped to a full viewport, Home/End jump).
+#[test]
+fn requests_scroll_window_and_indicator() {
+    let mut app = n_requests_app(30);
+    // 120x34: content band 24 rows => table band 17 => interior 15 =>
+    // viewport 14 data rows.
+    let buf = render(&mut app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("RECENT REQUESTS — 1–14 of 30 · ↑/↓ scroll"),
+        "scroll-window title missing: {text}"
+    );
+    for i in 0..14 {
+        assert!(
+            text.contains(&format!("req-{i:02}")),
+            "req-{i:02} missing from the initial window"
+        );
+    }
+    assert!(
+        !text.contains("req-14"),
+        "rows beyond the viewport must not render"
+    );
+    // Keyboard scroll: Down moves the window one row at a time.
+    app.scroll_requests(1);
+    let buf = render(&mut app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("RECENT REQUESTS — 2–15 of 30 · ↑/↓ scroll"),
+        "scrolled-window title missing: {text}"
+    );
+    // Page scroll + jump-to-bottom stay clamped to the buffer.
+    app.scroll_requests(basalt_tui::state::REQ_PAGE as isize);
+    app.scroll_requests_bottom();
+    let buf = render(&mut app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("RECENT REQUESTS — 17–30 of 30 · ↑/↓ scroll"),
+        "bottom-window title missing: {text}"
+    );
+    assert!(text.contains("req-29"), "last row missing at the bottom");
+    // Home jumps back to the top.
+    app.scroll_requests_top();
+    let buf = render(&mut app, 120, 34);
+    assert!(
+        buf_text(&buf).contains("RECENT REQUESTS — 1–14 of 30 · ↑/↓ scroll"),
+        "top-window title missing after Home"
+    );
+}
+
+/// r6: full-height usage + the RAM cap — at a tall terminal the table
+/// band flexes to fill the content area (the bottom panels stay 7 rows
+/// above the footer), and apply_metrics retains at most
+/// MAX_RETAINED_REQUESTS entries no matter how much history the
+/// endpoint serves.
+#[test]
+fn requests_full_height_fill_and_cap() {
+    let mut app = n_requests_app(60);
+    // 120x60: content band 50 => table band 43 => viewport 40 rows.
+    let buf = render(&mut app, 120, 60);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("RECENT REQUESTS — 1–40 of 60 · ↑/↓ scroll"),
+        "full-height window title missing: {text}"
+    );
+    let rows = buf_rows(&buf, 120);
+    let title = find_row(&rows, "RECENT REQUESTS").expect("table panel title");
+    let last_request = find_row(&rows, "Last request").expect("bottom band");
+    // The table band flexes: title row at the content top (row 8), the
+    // bottom panel exactly 43 rows below it.
+    assert_eq!(title, 8, "table band must start at the content top");
+    assert_eq!(last_request - title, 43, "table band must fill the flex");
+    // Footer stays bottom-anchored.
+    let footer = find_row(&rows, "quit").expect("footer keymap missing");
+    assert_eq!(footer, 58, "footer must anchor at row height-2");
+    // RAM cap: 600 served requests retain at most the fixed cap.
+    let mut capped = App::new(vec![Instance::new("cap", "http://cap.invalid")]);
+    let requests: Vec<serde_json::Value> = (0..600)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("req-{i}"),
+                "path": "/v1/chat/completions",
+                "prompt_tokens": 100 + i,
+                "output_tokens": 10,
+            })
+        })
+        .collect();
+    capped.apply_metrics(0, &serde_json::json!({ "requests": requests }));
+    assert_eq!(
+        capped.active_instance().requests.len(),
+        basalt_tui::state::MAX_RETAINED_REQUESTS,
+        "retained requests must respect the RAM cap"
+    );
+}
+
 /// The Logs tab renders its status bar + stream over the persistent
 /// chrome at a normal terminal size (no toggle, no compressed zones).
 #[test]
 fn logs_tab_renders_with_full_data() {
     let mut app = twelve_requests_app();
     app.view = View::Logs;
-    let buf = render(&app, 120, 34);
+    let buf = render(&mut app, 120, 34);
     let text = buf_text(&buf);
     assert!(text.contains("filter:"), "logs status bar missing");
     assert!(text.contains("buffered"), "logs buffered count missing");
@@ -1998,8 +2089,8 @@ fn experts_map_v14_warm_tint_hot_tiles() {
 #[test]
 fn tab_structure_width_smoke_100x30_and_140x40() {
     for (width, height) in [(100u16, 30u16), (140u16, 40u16)] {
-        let app = populated_app();
-        let buf = render(&app, width, height);
+        let mut app = populated_app();
+        let buf = render(&mut app, width, height);
         let w = buf.area().width as usize;
         let line = |y: u16| -> String {
             buf.content()[y as usize * w..(y as usize + 1) * w]
