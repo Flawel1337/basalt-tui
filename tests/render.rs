@@ -168,6 +168,35 @@ fn view_is_four_drilldowns_defaulting_to_requests() {
     }
 }
 
+/// Task 2: draw renders the persistent chrome (pinned hero + tab bar)
+/// and switches the content band per view.
+#[test]
+fn draw_renders_hero_tabbar_and_active_content() {
+    let mut app = populated_app();
+    for view in View::ALL {
+        app.view = view;
+        let text = buf_text(&render(&app, 100, 30));
+        // Pinned hero: all four tiles on every tab.
+        for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
+            assert!(
+                text.contains(tile),
+                "hero tile {tile} missing for {view:?}"
+            );
+        }
+        // Tab bar: all four tab labels.
+        for label in ["Requests", "Slots", "Hardware", "Logs"] {
+            assert!(text.contains(label), "tab label {label:?} missing for {view:?}");
+        }
+        // Content band: the active tab's own panel renders.
+        match view {
+            View::Requests => assert!(text.contains("RECENT REQUESTS"), "requests content missing"),
+            View::Slots => assert!(text.contains("SLOTS"), "slots content missing"),
+            View::Hardware => assert!(text.contains("HARDWARE"), "hardware content missing"),
+            View::Logs => assert!(text.contains("LOGS"), "logs content missing"),
+        }
+    }
+}
+
 /// Dense dashboard without the logs panel: hero, slots, hardware, requests,
 /// totals all render; no LOGS panel and no log content.
 #[test]

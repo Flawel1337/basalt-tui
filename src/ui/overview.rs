@@ -1,11 +1,13 @@
-//! Hero strip (v2 row 1): DECODE / PREFILL tok/s + fine-grained history
-//! graphs (btop gpu-totals style, recent-max scaled), EXPERTS % bar
-//! (VRAM/PCIe/RAM split), GPU compact (temp/power/util history graph).
+//! Pinned hero strip: the always-on overview. Four tiles — DECODE /
+//! PREFILL tok/s + fine-grained history graphs (btop gpu-totals style,
+//! recent-max scaled), EXPERTS % VRAM bar, GPU compact (temp/power/
+//! util + sparkline). Three rows per tile, no panel borders: the strip
+//! never changes across tabs and never scrolls away.
 
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -15,6 +17,8 @@ use crate::state::App;
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
+/// Pinned hero strip: four equal tiles, three rows each (label chip +
+/// value / history graph or meter bar / dim sub-line).
 pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let cols = Layout::horizontal([
         Constraint::Min(0),
@@ -31,93 +35,43 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         Style::new().fg(t.dim)
     };
 
-    render_metric(
-        "DECODE",
-        &format!("{} tok/s", format::tok_s(inst.decode_tps)),
-        &app.rings.decode.values(),
-        inst.live_state.as_deref().unwrap_or("\u{2014}").to_string(),
+    // DECODE — tok/s + sparkline + activity state.
+    hero_tile(
+        f,
         cols[0],
-        f,
         t,
+        "DECODE",
+        t.accent,
+        &format!("{} tok/s", format::tok_s(inst.decode_tps)),
+        Some(widgets::history_graph_line(
+            &app.rings.decode.values(),
+            cols[0].width as usize,
+            Style::new().fg(t.spark),
+            Style::new().fg(t.dim),
+        )),
+        inst.live_state.as_deref().unwrap_or("\u{2014}"),
         &val,
     );
-    render_metric(
-        "PREFILL",
-        &format!("{} tok/s", format::tok_s(inst.prefill_tps)),
-        &app.rings.prefill.values(),
-        format!("live: {}", inst.live_state.as_deref().unwrap_or("\u{2014}")),
+    // PREFILL — tok/s + sparkline + last model.
+    hero_tile(
+        f,
         cols[1],
-        f,
         t,
+        "PREFILL",
+        t.accent2,
+        &format!("{} tok/s", format::tok_s(inst.prefill_tps)),
+        Some(widgets::history_graph_line(
+            &app.rings.prefill.values(),
+            cols[1].width as usize,
+            Style::new().fg(t.spark),
+            Style::new().fg(t.dim),
+        )),
+        &format!("last: {}", inst.model.as_deref().unwrap_or("\u{2014}")),
         &val,
     );
-    render_experts(inst, cols[2], f, t, &val);
-    render_gpu_compact(app, inst, cols[3], f, t);
-}
-
-/// One tok/s metric tile: value, fine-grained history graph, sub-line.
-/// v3: the graph replaces the solid fill bar — ramp chars scaled to a
-/// recent-max horizon with a small `max NNN` label, so height encodes the
-/// rate and a fully filled moment still reads as shape.
-#[allow(clippy::too_many_arguments)]
-fn render_metric(
-    title: &'static str,
-    value: &str,
-    series: &[f64],
-    sub: String,
-    area: Rect,
-    f: &mut Frame,
-    t: &Theme,
-    val: &Style,
-) {
-    f.render_widget(
-        widgets::panel(title, Style::new().fg(t.panel), Style::new().fg(t.accent)),
-        area,
-    );
-    let inner = crate::ui::inner(area);
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                value.to_string(),
-                val.add_modifier(Modifier::BOLD),
-            )),
-            widgets::history_graph_line(
-                series,
-                inner.width as usize,
-                Style::new().fg(t.spark),
-                Style::new().fg(t.dim),
-            ),
-            Line::from(Span::styled(sub, Style::new().fg(t.dim))),
-        ]),
-        inner,
-    );
-}
-
-/// EXPERTS tile: headline share + bar, then the VRAM/PCIe/RAM split.
-fn render_experts(
-    inst: &crate::state::Instance,
-    area: Rect,
-    f: &mut Frame,
-    t: &Theme,
-    val: &Style,
-) {
-    f.render_widget(
-        widgets::panel("EXPERTS", Style::new().fg(t.panel), Style::new().fg(t.warn)),
-        area,
-    );
-    let inner = crate::ui::inner(area);
-    let mut lines = Vec::new();
-    match &inst.experts {
+    // EXPERTS — % in VRAM + meter bar + PCIe/RAM split.
+    let (experts_value, experts_graph, experts_sub) = match &inst.experts {
         Some(e) => {
-            let bar_w = (inner.width as usize).saturating_sub(14).max(4);
-            lines.push(Line::from(Span::styled(
-                format!("VRAM {}", format::pct(e.vram.unwrap_or(0.0))),
-                val.add_modifier(Modifier::BOLD),
-            )));
-            lines.push(Line::from(Span::styled(
-                widgets::bar_str(e.vram.unwrap_or(0.0), bar_w, false),
-                Style::new().fg(t.warn),
-            )));
             let mut split = Vec::new();
             if let Some(x) = e.pcie {
                 split.push(format!("PCIe {}", format::pct(x)));
@@ -126,87 +80,121 @@ fn render_experts(
                 split.push(format!("RAM {}", format::pct(x)));
             }
             if split.is_empty() {
-                split.push("split pending...".into());
+                split.push("split pending...".to_string());
             }
-            lines.push(Line::from(Span::styled(
+            (
+                format!("VRAM {}", format::pct(e.vram.unwrap_or(0.0))),
+                widgets::bar_str(e.vram.unwrap_or(0.0), cols[2].width as usize, false),
                 split.join("  "),
-                Style::new().fg(t.dim),
-            )));
+            )
         }
-        None => lines.push(Line::from(Span::styled(
-            "expert data pending...",
-            Style::new().fg(t.dim),
-        ))),
-    }
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
-/// GPU compact tile: first GPU's temp/power/util + util sparkline.
-fn render_gpu_compact(
-    app: &App,
-    inst: &crate::state::Instance,
-    area: Rect,
-    f: &mut Frame,
-    t: &Theme,
-) {
-    f.render_widget(
-        widgets::panel("GPU", Style::new().fg(t.panel), Style::new().fg(t.accent2)),
-        area,
-    );
-    let inner = crate::ui::inner(area);
-    let Some(g) = inst.gpus.first() else {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                "GPU data pending...",
-                Style::new().fg(t.dim),
-            ))),
-            inner,
-        );
-        return;
+        None => (
+            "expert data pending...".to_string(),
+            String::new(),
+            String::new(),
+        ),
     };
-    // v7: shared unit formatters (tight: `NN°C`, `N / NW`); the value
-    // group mirrors the hardware GPU0 grammar — percent, temp, power —
-    // so the tight values fit the tile without a `util` label.
-    let util = g
-        .util
-        .map(format::percent)
-        .unwrap_or_else(|| "\u{2014}".into());
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled(
-                    format!("GPU{} ", g.index),
-                    Style::new().fg(t.accent2).add_modifier(Modifier::BOLD),
+    let experts_graph = if experts_graph.is_empty() {
+        None
+    } else {
+        Some(Line::from(Span::styled(
+            experts_graph,
+            Style::new().fg(t.warn),
+        )))
+    };
+    hero_tile(
+        f,
+        cols[2],
+        t,
+        "EXPERTS",
+        t.warn,
+        &experts_value,
+        experts_graph,
+        &experts_sub,
+        &val,
+    );
+    // GPU — °C / W / util% + sparkline; throttle note as the sub-line.
+    let (gpu_value, gpu_graph, gpu_sub) = match inst.gpus.first() {
+        None => (
+            "GPU data pending...".to_string(),
+            None,
+            String::new(),
+        ),
+        Some(g) => {
+            let util = g
+                .util
+                .map(format::percent)
+                .unwrap_or_else(|| "\u{2014}".into());
+            (
+                // The chip carries the "GPU" label; the value keeps the
+                // spec grammar: util% + °C + W (index lives in the
+                // Hardware tab's full panel).
+                format!(
+                    "{} {} {}",
+                    util,
+                    format::temp(g.temp),
+                    format::power(g.power, g.power_limit),
                 ),
-                Span::styled(
-                    format!(
-                        "{}  {}  {}",
-                        util,
-                        format::temp(g.temp),
-                        format::power(g.power, g.power_limit)
-                    ),
-                    Style::new().fg(t.fg),
-                ),
-            ]),
-            widgets::history_graph_line(
-                &app.rings.gpu_util.values(),
-                inner.width as usize,
-                Style::new().fg(t.spark),
-                Style::new().fg(t.dim),
-            ),
-            Line::from(Span::styled(
+                Some(widgets::history_graph_line(
+                    &app.rings.gpu_util.values(),
+                    cols[3].width as usize,
+                    Style::new().fg(t.spark),
+                    Style::new().fg(t.dim),
+                )),
                 if g.throttle.is_empty() {
                     "no throttle".to_string()
                 } else {
                     format!("throttle: {}", g.throttle)
                 },
-                if g.throttle.is_empty() {
-                    Style::new().fg(t.dim)
-                } else {
-                    Style::new().fg(t.bad)
-                },
-            )),
-        ]),
-        inner,
+            )
+        }
+    };
+    hero_tile(
+        f,
+        cols[3],
+        t,
+        "GPU",
+        t.accent2,
+        &gpu_value,
+        gpu_graph,
+        &gpu_sub,
+        &val,
     );
+}
+
+/// One hero tile in three rows: label chip + value, history graph (or
+/// meter bar), dim sub-line. No panel borders — the pinned strip stays
+/// compact so the content band keeps the remaining height.
+#[allow(clippy::too_many_arguments)]
+fn hero_tile(
+    f: &mut Frame,
+    area: Rect,
+    t: &Theme,
+    label: &'static str,
+    label_color: Color,
+    value: &str,
+    graph: Option<Line<'static>>,
+    sub: &str,
+    val: &Style,
+) {
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            format!(" {label} "),
+            Style::new()
+                .fg(t.bg)
+                .bg(label_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {value}"), val.add_modifier(Modifier::BOLD)),
+    ])];
+    if let Some(g) = graph {
+        lines.push(g);
+    }
+    if !sub.is_empty() {
+        lines.push(Line::from(Span::styled(
+            sub.to_string(),
+            Style::new().fg(t.dim),
+        )));
+    }
+    f.render_widget(Paragraph::new(lines), area);
 }

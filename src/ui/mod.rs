@@ -1,10 +1,10 @@
-//! UI entry: dense single-view dashboard (v2).
+//! UI entry: persistent chrome + tabbed drill-downs.
 //!
-//! One screen: header, hero strip (decode/prefill/experts/GPU),
-//! SLOTS | HARDWARE row, full-width RECENT REQUESTS table, optional
-//! in-place LOGS panel (`l` toggle), totals strip + keymap footer.
-//! Responsive: >=100 cols side-by-side slots/hardware; <100 cols stacked;
-//! <80 cols the compact single-column fallback.
+//! Every tab shares one chrome: title bar, pinned hero strip
+//! (decode/prefill/experts/GPU — always visible, never changes across
+//! tabs), tab bar (Requests / Slots / Hardware / Logs), the active
+//! tab's content band, and a footer keymap. Narrow terminals (<80
+//! cols) fall back to the compact single-column dashboard.
 
 pub mod experts_map;
 pub mod hardware;
@@ -37,6 +37,9 @@ pub fn inner(area: Rect) -> Rect {
     }
 }
 
+/// Persistent chrome: title bar → pinned hero strip → tab bar →
+/// active tab's content → footer keymap. The hero never changes as
+/// tabs flip; only the content band switches.
 pub fn draw(app: &App, f: &mut Frame) {
     let t = theme::theme(app.theme_idx);
     let root = f.area();
@@ -50,217 +53,136 @@ pub fn draw(app: &App, f: &mut Frame) {
         return;
     }
 
-    // v6 vertical fill: RECENT REQUESTS is the flexible filler zone — it
-    // grows to consume every leftover row (floor: 8 table rows, ceiling:
-    // all 12 ring requests); the fixed zones keep their v5 minimums, with
-    // SLOTS|HARDWARE and LOGS compressible on tight terminals. Surplus
-    // beyond the requests ceiling grows the EXPERTS MAP grid first, then
-    // the SLOTS|HARDWARE row. Totals + footer stay bottom-anchored right
-    // below the content, so the dead band between them is gone.
-    //
-    // Logs panel height when open: a quarter of the screen, clamped; at
-    // tight heights (<=35 rows) a fifth keeps room for the hardware
-    // section's merged rows.
-    let logs_h = if app.view == View::Logs {
-        if root.height <= 35 {
-            (root.height / 5).clamp(5, 12)
-        } else {
-            (root.height / 4).clamp(5, 12)
-        }
-    } else {
-        0
-    };
-    // v5 minimums for the fixed zones.
-    let header_h = 1u16;
-    let hero = 4u16;
-    // v7: the SLOTS|HARDWARE zone budgets the hardware panel at ~8 rows
-    // (title + 4 merged gauge rows + conditional PCIe headroom); SLOTS
-    // shares the zone (title + table header + slot rows). The freed rows
-    // flow to the RECENT REQUESTS filler (v6 rule).
-    let mut slots_hw = 8u16;
-    // v11: the EXPERTS MAP grid adapts to the available height (min 3,
-    // max 8 rows); the vertical-fill growth below raises it towards the
-    // cap on tall terminals. The inline legend strip (shown when the
-    // inner width is >= 60) adds one row to the map zone.
-    let legend_rows = if root.width >= experts_map::LEGEND_MIN_INNER + 2 {
-        1
-    } else {
-        0
-    };
-    let mut map_grid = 3usize;
-    let mut logs_h = logs_h;
-    // v6: the EXPERTS MAP keeps its width-based grid rows at normal
-    // terminal heights (>= 28 rows); only ultra-tight terminals squeeze
-    // the grid (the tight branch floors it at 1 row).
-    let totals_h = 1u16;
-    let footer_h = 1u16;
-
-    let fixed: u16 = header_h
-        + hero
-        + slots_hw
-        + (map_grid as u16 + 3 + legend_rows)
-        + logs_h
-        + totals_h
-        + footer_h;
-    // RECENT REQUESTS filler budget: leftover space after the fixed zones
-    // take their v5 minimums (i32 — tight terminals can overshoot).
-    let budget = root.height as i32 - fixed as i32;
-    // Requests zone targets: floor 8 table rows (zone 11 = border + table
-    // header + 8 data rows), ceiling all 12 ring requests (zone 15).
-    let (requests_floor, requests_ceiling) = (11i32, 15i32);
-    let requests;
-    if budget >= requests_ceiling {
-        // Very tall terminal: requests capped at all 12 rows; surplus grows
-        // the EXPERTS MAP grid first (up to +6 rows), then SLOTS|HARDWARE.
-        requests = requests_ceiling as u16;
-        let surplus = budget - requests_ceiling;
-        // Grow the map grid towards the 8-row cap first, then SLOTS|HARDWARE.
-        let map_extra = surplus.min(8 - map_grid as i32).max(0);
-        map_grid += map_extra as usize;
-        slots_hw += (surplus - map_extra) as u16;
-    } else if budget >= requests_floor {
-        // Mid terminal: requests takes the leftover as-is (fixed zones stay
-        // at their v5 minimums).
-        requests = budget as u16;
-    } else {
-        // Tight terminal: squeeze the compressible fixed zones while
-        // requests keeps its 8-table-row floor — SLOTS|HARDWARE first
-        // (v7 floor 8 at every height: title + 4 merged gauge rows +
-        // conditional PCIe headroom, no separate history section), then
-        // the logs (floor 5: three log lines + panel chrome). The hero
-        // (bordered tiles: title + value + history graph + bottom
-        // border = 4 rows) and the map grid (width-based rows) keep
-        // their v5 minimums — the requests filler absorbs the deficit.
-        // Anything still unfunded comes out of the requests zone
-        // (ultra-tight last resort).
-        let slots_floor = 8;
-        let mut deficit = requests_floor - budget;
-        let take = deficit.min((slots_hw - slots_floor) as i32);
-        slots_hw -= take as u16;
-        deficit -= take;
-        let take = deficit.min(logs_h.saturating_sub(5) as i32);
-        logs_h -= take as u16;
-        deficit -= take;
-        requests = (requests_floor - deficit).max(2) as u16;
-    }
+    let area = inner(root);
     let chunks = Layout::vertical([
-        Constraint::Length(header_h),
-        Constraint::Length(hero),
-        Constraint::Length(slots_hw),
-        // EXPERTS MAP: grid rows + inline legend strip (when wide) +
-        // caption line + border.
-        Constraint::Length(map_grid as u16 + 3 + legend_rows),
-        Constraint::Length(requests),
-        Constraint::Length(logs_h),
-        Constraint::Length(totals_h),
-        Constraint::Length(footer_h),
+        Constraint::Length(1), // title bar
+        Constraint::Length(3), // pinned hero strip (always visible)
+        Constraint::Length(1), // tab bar
+        Constraint::Min(0),    // content — active drill-down
+        Constraint::Length(1), // footer keymap
     ])
-    .split(root);
+    .split(area);
 
-    header(app, chunks[0], f, t);
+    title_bar(app, chunks[0], f, t);
     overview::render_hero(app, chunks[1], f, t);
-    render_slots_hardware(app, chunks[2], f, t, root.height);
-    experts_map::render(app, chunks[3], f, t);
-    requests::render(app, chunks[4], f, t);
-    // The logs chunk always exists (Length(logs_h), 0 when closed), so the
-    // totals/footer indices never shift with the `l` toggle.
-    if app.view == View::Logs {
-        logs::render(app, chunks[5], f, t);
-    }
-    totals(app, chunks[6], f, t);
-    footer(app, chunks[7], f, t);
+    render_tab_bar(app, chunks[2], f, t);
+    render_content(app, chunks[3], f, t);
+    footer(app, chunks[4], f, t);
 
     if app.help {
         help(app, root, f, t);
     }
 }
 
-/// Row 2: SLOTS | HARDWARE side by side (>=100 cols) or stacked (<100).
-fn render_slots_hardware(app: &App, area: Rect, f: &mut Frame, t: &Theme, term_height: u16) {
-    if area.width >= 100 {
-        let cols = Layout::horizontal([Constraint::Min(0), Constraint::Min(0)]).split(area);
-        slots::render(app, cols[0], f, t);
-        hardware::render(app, cols[1], f, t, term_height);
-    } else {
-        let rows = Layout::vertical([Constraint::Min(0), Constraint::Min(0)]).split(area);
-        slots::render(app, rows[0], f, t);
-        hardware::render(app, rows[1], f, t, term_height);
+/// Content band: the active tab's drill-down fills the remaining height.
+fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    match app.view {
+        View::Requests => requests::render(app, area, f, t),
+        View::Slots => slots::render(app, area, f, t),
+        View::Hardware => {
+            // Hardware tab: gauge panel above, experts mosaic below.
+            let map_h = (area.height / 4).clamp(6, 10).min((area.height / 2).max(4));
+            let split =
+                Layout::vertical([Constraint::Min(0), Constraint::Length(map_h)]).split(area);
+            hardware::render(app, split[0], f, t, split[0].height);
+            experts_map::render(app, split[1], f, t);
+        }
+        View::Logs => logs::render(app, area, f, t),
     }
 }
 
-/// Single-line header: title, instance/model, state badge, instance dots,
-/// frozen marker, theme name.
-fn header(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+/// Tab bar (first pass): the four drill-down tabs as plain labels with
+/// digit prefixes; active-tab highlighting lands with the tab bar task.
+fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let spans: Vec<Span> = View::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            Span::styled(
+                format!(" {}·{} ", i + 1, v.label()),
+                Style::new().fg(t.dim),
+            )
+        })
+        .collect();
+    let _ = app;
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Title bar: connection dot + brand, instance, endpoint, model,
+/// connection badge, instance dots (multi-instance), frozen marker,
+/// and the transient status/detail/totals suffix (else the theme name).
+fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
-    let badge = match inst.conn {
-        ConnState::Live => ("LIVE", t.good),
-        ConnState::Offline => ("OFFLINE", t.bad),
-        ConnState::Unauthorized => ("UNAUTH", t.warn),
-        ConnState::Unknown => ("...", t.dim),
+    let (badge, dot, badge_color) = match inst.conn {
+        ConnState::Live => ("LIVE", "\u{25cf}", t.good),
+        ConnState::Offline => ("OFFLINE", "\u{25cb}", t.bad),
+        ConnState::Unauthorized => ("UNAUTH", "\u{25cb}", t.warn),
+        ConnState::Unknown => ("...", "\u{25cb}", t.dim),
     };
     let mut spans = vec![
+        Span::styled(format!(" {dot} "), Style::new().fg(badge_color)),
         Span::styled(
-            " Basalt ",
+            " basalt-tui ",
             Style::new()
                 .fg(t.bg)
                 .bg(t.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
+            format!(" {} ", inst.name),
+            Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
             format!(
-                " — {} — {} ",
-                inst.name,
+                "— {} — {} ",
+                inst.url,
                 inst.model.as_deref().unwrap_or("...")
             ),
-            Style::new().fg(t.fg),
+            Style::new().fg(t.dim),
         ),
         Span::styled(
-            format!(" [{}] ", badge.0),
-            Style::new().fg(badge.1).add_modifier(Modifier::BOLD),
+            format!(" [{}] ", badge),
+            Style::new().fg(badge_color).add_modifier(Modifier::BOLD),
         ),
     ];
-    // Instance dots.
-    spans.extend(app.instances.iter().enumerate().map(|(i, inst)| {
-        let active = i == app.active;
-        let dot = match inst.conn {
-            ConnState::Live => "\u{25cf}",
-            _ => "\u{25cb}",
-        };
-        Span::styled(
-            format!(" {}{dot} ", inst.name),
-            if active {
-                Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().fg(t.dim)
-            },
-        )
-    }));
+    // Instance dots (multi-instance setups only).
+    if app.instances.len() > 1 {
+        spans.extend(app.instances.iter().enumerate().map(|(i, inst)| {
+            let active = i == app.active;
+            let dot = match inst.conn {
+                ConnState::Live => "\u{25cf}",
+                _ => "\u{25cb}",
+            };
+            Span::styled(
+                format!(" {}{dot} ", inst.name),
+                if active {
+                    Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().fg(t.dim)
+                },
+            )
+        }));
+    }
     if app.frozen {
         spans.push(Span::styled(
             " [FROZEN] ",
             Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
         ));
     }
-    spans.push(Span::styled(
-        format!(" theme:{} ", t.name),
-        Style::new().fg(t.dim),
-    ));
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-/// Totals strip: transient status/detail, else lifetime totals.
-fn totals(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let inst = app.active_instance();
-    let line = if let Some(s) = &app.status {
-        Span::styled(format!(" {s} "), Style::new().fg(t.good))
+    // Suffix: transient status/detail, else lifetime totals, else theme.
+    if let Some(s) = &app.status {
+        spans.push(Span::styled(
+            format!(" {s} "),
+            Style::new().fg(t.good).add_modifier(Modifier::BOLD),
+        ));
     } else if let Some(d) = &inst.detail {
-        Span::styled(format!(" {d} "), Style::new().fg(t.warn))
+        spans.push(Span::styled(format!(" {d} "), Style::new().fg(t.warn)));
     } else if let Some(tot) = &inst.totals {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        Span::styled(
+        spans.push(Span::styled(
             format!(
                 " {} · {} req · {} prompt · {} cache · up {} ",
                 inst.live_state.as_deref().unwrap_or("\u{2014}"),
@@ -270,14 +192,17 @@ fn totals(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 crate::format::duration(now.saturating_sub(tot.since) as f64),
             ),
             Style::new().fg(t.fg),
-        )
+        ));
     } else {
-        Span::styled(" totals pending... ", Style::new().fg(t.dim))
-    };
-    f.render_widget(Paragraph::new(Line::from(vec![line])), area);
+        spans.push(Span::styled(
+            format!(" theme:{} ", t.name),
+            Style::new().fg(t.dim),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// Footer keymap (v2: no 1-5 view keys).
+/// Footer keymap: global keys (persist across every tab) + tab-local hints.
 fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let _ = app;
     let parts: Vec<(&str, &str)> = vec![
