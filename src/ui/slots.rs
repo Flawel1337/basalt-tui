@@ -174,7 +174,11 @@ fn render_card(slot: &serde_json::Value, area: Rect, f: &mut Frame, t: &Theme) {
     } else {
         "gen 0".to_string()
     };
-    let pad2 = w.saturating_sub(used_text.chars().count() + 1 + gen_text.chars().count());
+    // Right-aligned from the DISPLAYED widths (no decorative trailing
+    // space): the right-alignment field spans the REMAINING inner width
+    // (text included), so the gen block ends FLUSH at the card's inner
+    // right edge.
+    let pad2 = w.saturating_sub(used_text.chars().count());
     // Row 4: resident-expert hit breakdown; "experts —" placeholder when
     // no hit data is reported.
     let mut detail = Vec::new();

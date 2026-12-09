@@ -1951,6 +1951,61 @@ fn slots_meter_row_full_width_bar_labelled_pct() {
     }
 }
 
+/// r9 fix 4: the gen block (`gen <accepted> <accept-%>`) ends FLUSH at
+/// the card's inner right edge; the `gen 0` placeholder keeps the same
+/// flush-right anchoring when draft stats are unreported.
+#[test]
+fn slots_gen_block_flush_right() {
+    // Single full-width card at 100 cols: inner content ends at col 98.
+    let last_col = |line: &str| {
+        let chars: Vec<char> = line.chars().collect();
+        chars
+            .iter()
+            .rposition(|c| *c != ' ' && *c != '\u{2502}')
+            .expect("row has content")
+    };
+    // Populated draft stats: "gen 66 66.0%" right-aligned, flush right.
+    let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    app.active_instance_mut().conn = ConnState::Live;
+    app.active_instance_mut().slots = Some(json!([
+        {
+            "id": 0, "state": "idle", "ctx_used": 0.0, "n_ctx": 262144.0,
+            "drafts_offered": 100, "drafts_accepted": 66
+        }
+    ]));
+    let rows = buf_rows(&render_slots(100, 16, &app), 100);
+    let tok = find_row(&rows, "tok").expect("token row missing");
+    assert!(
+        rows[tok].contains("gen 66 66.0%"),
+        "gen block missing: {:?}",
+        rows[tok]
+    );
+    assert_eq!(
+        last_col(&rows[tok]),
+        98,
+        "gen block must end flush at the inner right edge: {:?}",
+        rows[tok]
+    );
+    // Unreported draft stats: the "gen 0" placeholder still renders,
+    // flush right, on the same row.
+    let mut bare = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    bare.active_instance_mut().conn = ConnState::Live;
+    bare.active_instance_mut().slots = Some(json!([ { "id": 0 } ]));
+    let rows = buf_rows(&render_slots(100, 16, &bare), 100);
+    let tok = find_row(&rows, "tok").expect("token row missing (bare)");
+    assert!(
+        rows[tok].contains("gen 0"),
+        "gen 0 placeholder missing: {:?}",
+        rows[tok]
+    );
+    assert_eq!(
+        last_col(&rows[tok]),
+        98,
+        "gen 0 placeholder must end flush right: {:?}",
+        rows[tok]
+    );
+}
+
 // ======================================================================
 // v11 — experts map inverted-ember mosaic.
 // ======================================================================
