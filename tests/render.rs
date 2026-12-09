@@ -190,9 +190,9 @@ fn draw_renders_hero_tabbar_and_active_content() {
         // Content band: the active tab's own panel renders.
         match view {
             View::Requests => assert!(text.contains("RECENT REQUESTS"), "requests content missing"),
-            View::Slots => assert!(text.contains("SLOTS"), "slots content missing"),
-            View::Hardware => assert!(text.contains("HARDWARE"), "hardware content missing"),
-            View::Logs => assert!(text.contains("LOGS"), "logs content missing"),
+            View::Slots => assert!(text.contains("Slot summary"), "slots content missing"),
+            View::Hardware => assert!(text.contains("GPU0"), "hardware content missing"),
+            View::Logs => assert!(text.contains("warnings-only"), "logs content missing"),
         }
     }
 }
@@ -204,8 +204,8 @@ fn tab_bar_marks_active_tab() {
     let mut app = populated_app();
     app.view = View::Hardware;
     let buf = render(&app, 100, 30);
-    // Tab-bar row: root inset(1) + title(1) + hero(3) => row 5.
-    let row = 5 * 100;
+    // Tab-bar row: root inset(1) + title(1) + stats(1) + hero(3) => row 6.
+    let row = 6 * 100;
     let row_text: String = buf.content()[row..row + 100]
         .iter()
         .map(|c| c.symbol())
@@ -240,8 +240,23 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
             app.view = view;
             let buf = render(&app, width, height);
             let rows = buf_rows(&buf, width);
-            // Hero strip: title row is 1 (root inset), hero rows 2..4.
-            let hero_row = &rows[2];
+            // Title row (identity only): root inset(1) => row 1.
+            let title_row = &rows[1];
+            assert!(
+                title_row.contains("basalt-tui"),
+                "title row missing brand at {width}x{height}: {title_row:?}"
+            );
+            // Stats row (r3): directly beneath the title, row 2 — the
+            // lifetime-totals segments render unclipped at both widths.
+            let stats = &rows[2];
+            for seg in ["req", "prompt", "cache", "up"] {
+                assert!(
+                    stats.contains(seg),
+                    "stats segment {seg:?} clipped at {width}x{height} ({view:?}): {stats:?}"
+                );
+            }
+            // Hero strip: title(1) + stats(1) => hero rows 3..5.
+            let hero_row = &rows[3];
             let mut last = 0usize;
             for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
                 let pos = hero_row.find(tile).unwrap_or_else(|| {
@@ -253,8 +268,8 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
                 );
                 last = pos + tile.chars().count();
             }
-            // Tab bar row: inset(1) + title(1) + hero(3) => row 5.
-            let tab_row = &rows[5];
+            // Tab bar row: inset(1) + title(1) + stats(1) + hero(3) => row 6.
+            let tab_row = &rows[6];
             let mut last = 0usize;
             for label in ["Requests", "Slots", "Hardware", "Logs"] {
                 let pos = tab_row.find(label).unwrap_or_else(|| {
@@ -295,10 +310,17 @@ fn dashboard_requests_tab_renders_chrome() {
     for expected in ["Requests", "Slots", "Hardware", "Logs"] {
         assert!(text.contains(expected), "missing tab label {expected:?}");
     }
-    // Requests content + the totals suffix in the title bar.
+    // Requests content + the totals on the dedicated stats row.
     for expected in ["RECENT REQUESTS", "req-aaa", "req-bbb", "42 req"] {
         assert!(text.contains(expected), "missing {expected:?}");
     }
+    // r3 bottom band: Last request + Session totals panels.
+    for expected in ["Last request", "Session totals"] {
+        assert!(text.contains(expected), "missing {expected:?} panel");
+    }
+    // Colour-coded status pills: done (finished) + queued (not started).
+    assert!(text.contains("done"), "done status pill missing");
+    assert!(text.contains("queued"), "queued status pill missing");
     // Other tabs' panels stay out of the content band.
     assert!(
         !text.contains("SLOTS"),
@@ -322,7 +344,7 @@ fn dashboard_logs_tab_renders() {
     app.view = View::Logs;
     let buf = render(&app, 120, 32);
     let text = buf_text(&buf);
-    assert!(text.contains("LOGS —"), "LOGS panel title missing");
+    assert!(text.contains("warnings-only"), "logs status bar missing");
     for expected in ["model loaded", "cache evicted", "request failed"] {
         assert!(text.contains(expected), "log line {expected:?} missing");
     }
@@ -421,7 +443,6 @@ fn dashboard_empty_data_with_logs() {
     let mut app = empty_app();
     app.view = View::Logs;
     let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("LOGS —"), "LOGS panel missing for empty data");
     assert!(
         text.contains("No log lines (waiting for /api/logs...)"),
         "logs pending placeholder missing"
@@ -749,7 +770,7 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
         }
         let text = buf_text(&buf);
         assert!(
-            text.contains("HARDWARE"),
+            text.contains("GPU0"),
             "hardware panel missing at {width} cols"
         );
         // Cube meters + values render at every width.
@@ -848,22 +869,23 @@ fn has_ramp(line: &str) -> bool {
     false
 }
 
-/// Hardware tab: the gauge panel keeps priority above the experts
-/// mosaic — both render inside the content band at a normal size.
+/// Hardware tab: the GPU panel keeps priority above the CPU/Memory side
+/// panels and the experts mosaic — all render inside the content band.
 #[test]
 fn hardware_tab_gauges_and_mosaic_share_band() {
     let mut app = twelve_requests_app();
     app.view = View::Hardware;
     let buf = render(&app, 120, 34);
     let text = buf_text(&buf);
-    assert!(text.contains("HARDWARE"), "hardware panel missing");
-    assert!(text.contains("EXPERTS MAP"), "experts mosaic missing");
     assert!(text.contains("GPU0"), "GPU gauge row missing");
-    // Mosaic sits below the gauges; the requests table stays in its tab.
+    assert!(text.contains("CPU"), "CPU panel missing");
+    assert!(text.contains("Memory"), "Memory panel missing");
+    assert!(text.contains("EXPERTS MAP"), "experts mosaic missing");
+    // Mosaic sits below the GPU panel; the requests table stays in its tab.
     let rows = buf_rows(&buf, 120);
-    let hw = find_row(&rows, "HARDWARE").expect("hardware title row");
+    let hw = find_row(&rows, "\u{250c}GPU").expect("GPU panel title row");
     let map = find_row(&rows, "EXPERTS MAP").expect("mosaic title row");
-    assert!(map > hw, "mosaic must sit below the hardware gauges");
+    assert!(map > hw, "mosaic must sit below the hardware panels");
     assert_eq!(
         request_row_count(&buf, 120),
         0,
@@ -878,7 +900,7 @@ fn hardware_tab_gauges_and_mosaic_share_band() {
 fn hardware_merged_rows_fixed_value_column() {
     let buf = render_hardware(120, 8, &populated_app());
     let lines = buf_rows(&buf, 120);
-    for label in ["GPU0", "VRAM", "CPU", "RAM"] {
+    for label in ["GPU0", "VRAM"] {
         let row = lines
             .iter()
             .find(|l| l.contains(label))
@@ -1178,15 +1200,16 @@ fn tall_terminal_shows_all_12_requests() {
     }
 }
 
-/// The Logs tab renders its panel over the persistent chrome at a
-/// normal terminal size (no toggle, no compressed zones).
+/// The Logs tab renders its status bar + stream over the persistent
+/// chrome at a normal terminal size (no toggle, no compressed zones).
 #[test]
 fn logs_tab_renders_with_full_data() {
     let mut app = twelve_requests_app();
     app.view = View::Logs;
     let buf = render(&app, 120, 34);
     let text = buf_text(&buf);
-    assert!(text.contains("LOGS —"), "LOGS panel missing");
+    assert!(text.contains("filter:"), "logs status bar missing");
+    assert!(text.contains("buffered"), "logs buffered count missing");
     // Log lines from the fixture render in the tab.
     for expected in ["model loaded", "cache evicted", "request failed"] {
         assert!(text.contains(expected), "log line {expected:?} missing");
@@ -1203,21 +1226,21 @@ fn logs_tab_renders_with_full_data() {
 }
 
 // ---------------------------------------------------------------------------
-// v9 — SLOTS panel fixed grid.
+// r3 — SLOTS tab: per-slot cards + slot-summary panel.
 // ---------------------------------------------------------------------------
 
-/// Render only the SLOTS panel at the given panel area width (border inset 1).
-fn render_slots(width: u16, app: &App) -> Buffer {
-    let mut term = Terminal::new(TestBackend::new(width, 8)).expect("test terminal");
+/// Render only the SLOTS tab at the given area (card grid + summary).
+fn render_slots(width: u16, height: u16, app: &App) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
     term.draw(|f| {
-        let area = ratatui::layout::Rect::new(0, 0, width, 8);
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
         ui::slots::render(app, area, f, ui::theme::theme(0));
     })
     .expect("draw slots");
     term.backend().buffer().clone()
 }
 
-/// Two-slot fixture for the v9 grid tests: slot 0 carries draft/hit stats,
+/// Two-slot fixture for the card tests: slot 0 carries draft/hit stats,
 /// slot 1 is a bare idle slot; ctx values 0/262K and 112K/262K.
 fn two_slot_fixture() -> App {
     let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
@@ -1243,227 +1266,112 @@ fn two_slot_fixture() -> App {
     app
 }
 
-/// Display column where `needle` first starts in `line`.
-fn col_of(line: &str, needle: &str) -> Option<usize> {
-    line.find(needle)
-        .map(|byte_idx| line[..byte_idx].chars().count())
+/// n-slot fixture with cycling states (active / idle / frozen) for the
+/// grid-adaptation and summary-aggregate tests.
+fn n_slot_fixture(n: usize) -> App {
+    let states = ["active", "idle", "frozen", "loading"];
+    let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    let inst = app.active_instance_mut();
+    inst.conn = ConnState::Live;
+    inst.slots = Some(json!(
+        (0..n)
+            .map(|i| json!({
+                "id": i,
+                "state": states[i % states.len()],
+                "ctx_used": 1000.0 * (i as f64 + 1.0),
+                "n_ctx": 131072.0
+            }))
+            .collect::<Vec<_>>()
+    ));
+    app
 }
 
-/// End column of the right-aligned ctx value: last non-space char of the
-/// slot row, ignoring the panel's trailing border + fill padding (the ctx
-/// value is the trailing content group).
-fn ctx_end_col(line: &str) -> Option<usize> {
-    let trimmed = line.trim_end().trim_end_matches('\u{2502}').trim_end();
-    trimmed.chars().count().checked_sub(1)
-}
-
-/// Width of the bracketed meter on a slot row: from '[' through ']' inclusive.
+/// Width of the bracketed meter on a card row: from '[' through ']' inclusive.
 fn meter_width(line: &str) -> Option<usize> {
     let open = line.find('[')?;
     let close = line.rfind(']')?;
     (close > open).then(|| line[open..=close].chars().count())
 }
 
-/// Distance from the right edge of the row to the end of the right-aligned
-/// ctx value band: 0 means the band's last char sits at the row's final
-/// content column (width − 2, just inside the right border).
-fn ctx_band_end_from_right(line: &str, width: usize) -> Option<usize> {
-    ctx_end_col(line).map(|end| width.saturating_sub(2).saturating_sub(end))
-}
-
-/// Index of the meter row (row 1) of the slot block started by `id`.
-fn meter_row_idx(lines: &[String], id: &str) -> usize {
-    lines
-        .iter()
-        .position(|l| l.contains(&format!("s{id}")) && l.contains('['))
-        .unwrap_or_else(|| panic!("no meter row for slot {id}"))
-}
-
-/// Stats continuation line of the slot block at `after_idx`: the indented
-/// line carrying draft/pct/hit stats.
-fn stats_row(lines: &[String], after_idx: usize) -> Option<String> {
-    lines
-        .iter()
-        .skip(after_idx + 1)
-        .take_while(|l| !l.contains('['))
-        .find(|l| l.contains('%') || l.contains("draft"))
-        .cloned()
+#[test]
+fn slots_cards_one_per_slot_with_summary() {
+    // r3: one card per slot (name + status, fluid ctx meter, used/total
+    // tokens, generations, expert hits) + a Slot summary panel.
+    let buf = render_slots(100, 16, &two_slot_fixture());
+    let text = buf_text(&buf);
+    assert!(text.contains("slot-0"), "slot-0 card missing");
+    assert!(text.contains("slot-1"), "slot-1 card missing");
+    assert!(text.contains("Slot summary"), "summary panel missing");
+    // Card content: status, ctx tokens, generations, expert-hit breakdown.
+    assert!(text.contains("idle"), "slot state missing");
+    assert!(text.contains("0 / 262K tok"), "slot-0 ctx tokens missing");
+    assert!(
+        text.contains("112K / 262K tok"),
+        "slot-1 ctx tokens missing"
+    );
+    assert!(text.contains("gen 66 66.0%"), "generations line missing");
+    assert!(text.contains("VRAM 94.6%"), "expert hit breakdown missing");
+    // Fluid ctx meter on the cards (bracketed bar).
+    let lines = buf_rows(&buf, 100);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains('[') && meter_width(l).is_some()),
+        "ctx meter missing from cards"
+    );
+    // Summary aggregates: capacity + in-use + state counts.
+    assert!(text.contains("capacity"), "summary capacity missing");
+    assert!(text.contains("in use"), "summary in-use missing");
+    assert!(text.contains("active"), "summary state counts missing");
 }
 
 #[test]
-fn slots_fluid_meter_and_reservation() {
-    // v10: meter width = inner − 27 (min 10); fixed right reservation 16
-    // (2-gap + ctx label 4 + value band 10 right-aligned); pct leaves
-    // row 1 for the stats line as its second item.
-    let wide = render_slots(100, &two_slot_fixture()); // inner 98
-    let mid = render_slots(64, &two_slot_fixture()); // inner 62
-    let wide_lines = buf_rows(&wide, 100);
-    let mid_lines = buf_rows(&mid, 64);
-    let wide_row = &wide_lines[meter_row_idx(&wide_lines, "0")];
-    let mid_row = &mid_lines[meter_row_idx(&mid_lines, "0")];
-    // Meter width follows inner − 27 (min 10), surplus goes to the meter.
-    assert_eq!(
-        meter_width(wide_row),
-        Some(98 - 27),
-        "fluid meter at inner 98"
-    );
-    assert_eq!(
-        meter_width(mid_row),
-        Some(62 - 27),
-        "fluid meter at inner 62"
-    );
-    // Right reservation constant: ctx band ends flush right (final content
-    // column) and the label sits 16 cols from the right edge, at both widths.
-    assert_eq!(
-        ctx_band_end_from_right(wide_row, 100),
-        Some(0),
-        "band flush right (wide)"
-    );
-    assert_eq!(
-        ctx_band_end_from_right(mid_row, 64),
-        Some(0),
-        "band flush right (mid)"
-    );
-    assert_eq!(
-        col_of(wide_row, "ctx"),
-        Some(100 - 15),
-        "ctx label fixed offset (wide)"
-    );
-    assert_eq!(
-        col_of(mid_row, "ctx"),
-        Some(64 - 15),
-        "ctx label fixed offset (mid)"
-    );
-    // pct is NOT on row 1; it lives in the stats line as the second item.
-    assert!(!wide_row.contains('%'), "pct left row 1");
-    let stats = stats_row(&wide_lines, meter_row_idx(&wide_lines, "0")).expect("stats line");
-    assert!(stats.contains("draft"), "draft item first");
-    assert!(stats.contains("0.0%"), "ctx pct in stats line");
-    // Stats line indents to the meter start (content col 11 + border).
-    assert_eq!(
-        col_of(&stats, "draft"),
-        Some(11 + 1),
-        "stats indent to meter start"
-    );
-}
-
-#[test]
-fn slots_fixed_grid_columns() {
-    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 37: full grid
-    let lines = buf_rows(&buf, 90);
-    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
-    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
-    // All column starts below include the panel's 1-col left border.
-    // v10 grammar (content cols): sN(3) | state(8) | fluid meter
-    // (inner−27, min 10) | reservation 16 = gap(2) + ctx label(4) +
-    // value band(10 right-aligned) => meter at content col 11.
-    const B: usize = 1; // border inset
-    // meter bracket starts at the same column on both rows
-    assert_eq!(col_of(s0, "["), col_of(s1, "["), "meter start aligned");
-    assert_eq!(col_of(s0, "["), Some(11 + B), "meter fixed start col 11");
-    // fluid meter fills inner − 27 on both rows: 88 − 27 = 61 bracketed cols
-    for l in [s0, s1] {
-        assert_eq!(meter_width(l), Some(88 - 27), "fluid meter width");
+fn slots_grid_adapts_to_slot_count() {
+    // 2 slots -> 2 cards side by side (one row band), not a forced 2x2.
+    let rows = buf_rows(&render_slots(100, 16, &two_slot_fixture()), 100);
+    let r0 = find_row(&rows, "slot-0").expect("slot-0 card row");
+    let r1 = find_row(&rows, "slot-1").expect("slot-1 card row");
+    assert_eq!(r0, r1, "two slots must render side by side");
+    // 4 slots -> 4 cards on one row band at a wide terminal.
+    let rows = buf_rows(&render_slots(140, 16, &n_slot_fixture(4)), 140);
+    for i in 0..4 {
+        let r = find_row(&rows, &format!("slot-{i}"))
+            .unwrap_or_else(|| panic!("slot-{i} card missing"));
+        assert_eq!(r, r0.min(r1), "all 4 cards share one row band");
     }
-    // pct left row 1: it now lives in the stats line
-    assert!(!s0.contains('%'), "pct off row 1");
-    // ctx value right-aligned in its 10-wide band: same band end column,
-    // flush right (final content column, display col = width − 2)
-    assert_eq!(ctx_end_col(s0), ctx_end_col(s1), "ctx band aligned");
-    assert_eq!(ctx_end_col(s0), Some(90 - 2), "ctx band flush right");
-    // ctx label at its fixed column (4 incl. trailing space)
-    assert_eq!(col_of(s0, "ctx"), Some(90 - 15), "ctx label fixed col");
-    // 2-gap between meter end and ctx label
-    let meter_end = col_of(s0, "]").expect("meter close bracket");
-    let ctx_start = col_of(s0, "ctx").expect("ctx label");
-    assert_eq!(ctx_start - meter_end - 1, 2, "2-gap after meter");
-    // stats line indents to the meter start
-    let st = lines.iter().find(|l| l.contains("draft")).unwrap();
-    assert_eq!(
-        col_of(st, "draft"),
-        Some(11 + B),
-        "stats indent to meter start"
-    );
+    // Narrow terminal: cards still render without panic.
+    let text = buf_text(&render_slots(40, 16, &n_slot_fixture(3)));
+    assert!(text.contains("slot-0"), "narrow: card missing");
+    assert!(text.contains("Slot summary"), "narrow: summary missing");
 }
 
 #[test]
-fn slots_pct_ctx_gap() {
-    let buf = render_slots(64, &two_slot_fixture()); // inner 62 >= 37: full grid
-    let lines = buf_rows(&buf, 64);
-    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
-    let meter_end = col_of(s0, "]").expect("meter close bracket");
-    let ctx_start = col_of(s0, "ctx").expect("ctx label present");
-    assert_eq!(
-        ctx_start - meter_end - 1,
-        2,
-        "2-space separator between meter and ctx"
-    );
+fn slots_summary_aggregates_states() {
+    // 4 slots cycling active/idle/frozen/loading -> loading counts as
+    // active in the summary.
+    let buf = render_slots(120, 16, &n_slot_fixture(4));
+    let text = buf_text(&buf);
+    assert!(text.contains("active 2"), "active count missing: {text:?}");
+    assert!(text.contains("idle 1"), "idle count missing: {text:?}");
+    assert!(text.contains("frozen 1"), "frozen count missing: {text:?}");
+    // Capacity + in-use totals across all slots.
+    assert!(text.contains("capacity"), "capacity missing: {text:?}");
+    assert!(text.contains("in use"), "in-use missing: {text:?}");
 }
 
 #[test]
-fn slots_narrow_tiers() {
-    // Full tier: >=37 inner cols keep the ctx reservation; meter =
-    // inner − 27 (min 10), stats line carries the pct as second item.
-    let buf = render_slots(64, &two_slot_fixture()); // inner 62
-    let lines = buf_rows(&buf, 64);
-    let idx = meter_row_idx(&lines, "0");
-    let s0 = &lines[idx];
-    let s1 = &lines[meter_row_idx(&lines, "1")];
-    assert!(s0.contains('['), "meter survives full tier");
-    assert!(s0.contains("ctx"), "ctx present at inner 62 (>=37)");
-    assert!(s0.contains("idle"), "state survives full tier");
-    assert!(!s0.contains('%'), "pct off row 1 in full tier");
-    // surviving columns keep constant starts across slots
-    assert_eq!(
-        col_of(s0, "["),
-        Some(11 + 1),
-        "meter start constant in full tier"
+fn slots_empty_state_renders() {
+    // No /slots data: grid placeholder + summary placeholder, no panic.
+    let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    app.active_instance_mut().conn = ConnState::Live;
+    let text = buf_text(&render_slots(100, 16, &app));
+    assert!(
+        text.contains("Waiting for /slots data..."),
+        "slots pending placeholder missing: {text:?}"
     );
-    assert_eq!(
-        col_of(s1, "["),
-        Some(11 + 1),
-        "meter start constant across slots"
-    );
-    assert_eq!(
-        meter_width(s0),
-        Some(62 - 27),
-        "fluid meter width at inner 62"
-    );
-    // pct present in the stats line at all tiers
-    let stats = stats_row(&lines, idx).expect("stats line in full tier");
-    assert!(stats.contains("0.0%"), "pct in stats line (full tier)");
-    assert_eq!(
-        col_of(&stats, "draft"),
-        Some(11 + 1),
-        "stats indent (full tier)"
-    );
-    // Tier threshold: <37 inner cols drop the ctx reservation; meter =
-    // inner − 11 (min 10). At inner 32 the meter is 21 bracketed cols.
-    let buf = render_slots(34, &two_slot_fixture()); // inner 32
-    let lines = buf_rows(&buf, 34);
-    let idx = meter_row_idx(&lines, "0");
-    let s0 = &lines[idx];
-    assert!(s0.contains('['), "meter survives narrowest");
-    assert!(s0.contains("idle"), "state survives narrowest");
-    assert!(!s0.contains("ctx"), "ctx drops under 37 inner cols");
-    assert!(!s0.contains('%'), "pct off row 1 at narrowest tier");
-    assert_eq!(
-        col_of(s0, "["),
-        Some(11 + 1),
-        "meter start constant at narrowest"
-    );
-    assert_eq!(
-        meter_width(s0),
-        Some(32 - 11),
-        "meter = inner − 11 without ctx"
-    );
-    // Stats line keeps the pct item even at the narrowest tier.
-    let stats = stats_row(&lines, idx).expect("stats line at narrowest tier");
-    assert!(stats.contains("0.0%"), "pct in stats line (narrowest tier)");
-    assert_eq!(
-        col_of(&stats, "draft"),
-        Some(11 + 1),
-        "stats indent (narrowest)"
+    assert!(
+        text.contains("waiting for /slots data..."),
+        "summary pending placeholder missing: {text:?}"
     );
 }
 
@@ -1962,7 +1870,8 @@ fn experts_map_v14_warm_tint_hot_tiles() {
 }
 
 /// r2 smoke check: fixed chrome must not clip at narrow and wide widths.
-/// Hero strip = rows 1..=3, tab bar = row 4 (per draw()'s chrome layout).
+/// r3: title(1) + stats(1) + hero(3) + tabs(1) — hero = rows 3..=5,
+/// tab bar = row 6 (per draw()'s chrome layout, root inset 1).
 #[test]
 fn tab_structure_width_smoke_100x30_and_140x40() {
     for (width, height) in [(100u16, 30u16), (140u16, 40u16)] {
@@ -1975,15 +1884,16 @@ fn tab_structure_width_smoke_100x30_and_140x40() {
                 .map(|c| c.symbol())
                 .collect()
         };
-        // draw() insets via inner(): hero = rows 2..=4, tab bar = row 5.
-        let hero: String = (2..=4u16).map(&line).collect();
+        // draw() insets via inner(): title row 1, stats row 2, hero rows
+        // 3..=5, tab bar row 6.
+        let hero: String = (3..=5u16).map(&line).collect();
         for label in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
             assert!(
                 hero.contains(label),
                 "{width}x{height}: hero tile '{label}' clipped from hero strip"
             );
         }
-        let tabs = line(5);
+        let tabs = line(6);
         for label in ["Requests", "Slots", "Hardware", "Logs"] {
             assert!(
                 tabs.contains(label),
