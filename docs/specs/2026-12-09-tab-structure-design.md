@@ -218,3 +218,36 @@ directives:
   grey (like the owner's basalt-browser reference: a few grey shades for
   depth), with active/hot cells standing out in the accent palette; no orange
   block background.
+
+## r11 hardware-tab amendment (2026-12-09 — owner live re-check of r10)
+
+Owner verdict: the Hardware layout still does not fit the mockup; important
+titles (e.g. the GPU name) and a lot of CPU/memory information are missing.
+Directive: follow the mockup AND include the missing information.
+
+**Mockup composition to match (hardware.html):**
+- **GPU panel (full width):** head = GPU model name (e.g. "NVIDIA GeForce
+  RTX 5080") + sub-line (architecture · driver · CUDA); labeled meter bars
+  "GPU utilization — 78%" and "VRAM — 13.6 / 16.3 GiB — 83%"; stats grid
+  Temp / Power (used/limit) / Core clock / Fan.
+- **CPU panel:** head = "CPU — <model>" (e.g. Ryzen 9 5900X) + sub "<n>
+  cores"; utilization meter bar; stats Temp / Power / Clock.
+- **Memory panel:** head = "Memory — <capacity> <type>" (e.g. 32 GiB DDR4) +
+  sub "host RAM"; used meter bar AND swap meter bar; stats ram-experts /
+  engine RSS.
+- **Experts in VRAM panel (full width):** head = "Experts in VRAM" + sub
+  "<resident> / <total> resident · <pct>% · looked up <age>"; mosaic (keep
+  r10 calm-grey states) + legend.
+
+**Diagnosed gaps (verified in code):** panel titles are generic ("GPU"/
+"CPU"/"Memory") with no model names; GpuInfo lacks a name and fan field;
+content rows are a flat metric list (label | ramp | value) instead of the
+mockup's head + labeled meters + stats grid; CPU temp/power/clock, swap,
+ram-experts and engine RSS are not rendered.
+
+**Rules:** check the live engine `/metrics` (curl on the node) to enumerate
+which fields actually exist; parse whatever the engine reports into state
+(extend GpuInfo/Instance + api parsing as needed); render available fields;
+use placeholders ("—"/"n/a") for unreported ones so rows never drop (same
+discipline as r8/r9). Keep r10's approved elements (calm-grey mosaic,
+badge-free tab bar).
