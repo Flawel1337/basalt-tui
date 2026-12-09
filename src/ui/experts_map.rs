@@ -34,6 +34,16 @@ pub fn rows_for(logs_open: bool, width: u16) -> usize {
     }
 }
 
+/// v6: grid rows for a map panel of a given zone height. The vertical-fill
+/// layout budgets the panel as `grid rows + merged caption/legend line +
+/// top/bottom border`, so the grid takes every zone row beyond the caption
+/// line and borders — shrinking on tight terminals and growing with the
+/// tall-terminal surplus the requests ceiling leaves over, clamped to
+/// 1..=8 so very tall terminals stay readable.
+pub fn grid_rows(zone_height: u16) -> usize {
+    (zone_height.saturating_sub(3) as usize).clamp(1, 8)
+}
+
 /// Base color per tier.
 fn tier_base(t: &Theme, tier: i64) -> (u8, u8, u8) {
     match tier {
@@ -73,7 +83,9 @@ fn shade(base: (u8, u8, u8), level: usize) -> Color {
 }
 
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let rows = rows_for(app.logs_open, area.width);
+    // v6: grid rows adapt to the zone height the vertical-fill layout
+    // gave the panel (base rows + surplus on tall terminals).
+    let rows = grid_rows(area.height);
     f.render_widget(
         widgets::panel(
             "EXPERTS MAP",

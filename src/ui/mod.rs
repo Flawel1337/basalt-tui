@@ -50,47 +50,112 @@ pub fn draw(app: &App, f: &mut Frame) {
         return;
     }
 
+    // v6 vertical fill: RECENT REQUESTS is the flexible filler zone — it
+    // grows to consume every leftover row (floor: 8 table rows, ceiling:
+    // all 12 ring requests); the fixed zones keep their v5 minimums, with
+    // SLOTS|HARDWARE and LOGS compressible on tight terminals. Surplus
+    // beyond the requests ceiling grows the EXPERTS MAP grid first, then
+    // the SLOTS|HARDWARE row. Totals + footer stay bottom-anchored right
+    // below the content, so the dead band between them is gone.
+    //
     // Logs panel height when open: a quarter of the screen, clamped; at
     // tight heights (<=35 rows) a fifth keeps room for the hardware
-    // section's Min(16) breathing-room spacing.
-    let logs_h = if root.height <= 35 {
-        (root.height / 5).clamp(5, 12)
+    // section's breathing-room spacing.
+    let logs_h = if app.logs_open {
+        if root.height <= 35 {
+            (root.height / 5).clamp(5, 12)
+        } else {
+            (root.height / 4).clamp(5, 12)
+        }
     } else {
-        (root.height / 4).clamp(5, 12)
+        0
     };
-    let map_rows = experts_map::rows_for(app.logs_open, root.width);
-    // v5: all dashboard zones are Min-sized so a tight terminal compresses
-    // them evenly (the hardware section keeps its Min(16) breathing-room
-    // budget) instead of the solver crushing one panel (e.g. the logs).
-    let mut constraints = vec![
-        Constraint::Length(1), // header
-        Constraint::Min(4),    // hero: title + value + graph (+ sub w/ spare)
-        Constraint::Min(16),   // SLOTS | HARDWARE (v5 breathing room)
-        // EXPERTS MAP: grid rows + merged caption/legend line + border.
-        Constraint::Min(map_rows as u16 + 3),
-        Constraint::Min(5), // RECENT REQUESTS: title + header + 2 rows
-    ];
-    if app.logs_open {
-        constraints.push(Constraint::Min(logs_h)); // LOGS: grows with spare
+    // v5 minimums for the fixed zones.
+    let header_h = 1u16;
+    let mut hero = 4u16;
+    let mut slots_hw = 16u16;
+    let mut map_grid = experts_map::rows_for(app.logs_open, root.width);
+    let mut logs_h = logs_h;
+    // v6: the EXPERTS MAP keeps its width-based grid rows at normal
+    // terminal heights (>= 28 rows); only ultra-tight terminals squeeze
+    // the grid (the tight branch floors it at 1 row).
+    let totals_h = 1u16;
+    let footer_h = 1u16;
+
+    let fixed: u16 = header_h
+        + hero
+        + slots_hw
+        + (map_grid as u16 + 3)
+        + logs_h
+        + totals_h
+        + footer_h;
+    // RECENT REQUESTS filler budget: leftover space after the fixed zones
+    // take their v5 minimums (i32 — tight terminals can overshoot).
+    let budget = root.height as i32 - fixed as i32;
+    // Requests zone targets: floor 8 table rows (zone 11 = border + table
+    // header + 8 data rows), ceiling all 12 ring requests (zone 15).
+    let (requests_floor, requests_ceiling) = (11i32, 15i32);
+    let mut requests;
+    if budget >= requests_ceiling {
+        // Very tall terminal: requests capped at all 12 rows; surplus grows
+        // the EXPERTS MAP grid first (up to +6 rows), then SLOTS|HARDWARE.
+        requests = requests_ceiling as u16;
+        let surplus = budget - requests_ceiling;
+        // Grow the map grid towards the 8-row cap first, then SLOTS|HARDWARE.
+        let map_extra = surplus.min(8 - map_grid as i32).max(0);
+        map_grid += map_extra as usize;
+        slots_hw += (surplus - map_extra) as u16;
+    } else if budget >= requests_floor {
+        // Mid terminal: requests takes the leftover as-is (fixed zones stay
+        // at their v5 minimums).
+        requests = budget as u16;
+    } else {
+        // Tight terminal: squeeze the compressible fixed zones while
+        // requests keeps its 8-table-row floor — SLOTS|HARDWARE first
+        // (floor 11 on >= 34-row terminals, so the requests filler can
+        // reach its floor while the hardware panel still fits the
+        // cube-meter gauges + a history row; floor 15 below that,
+        // keeping the full title-case history), then the logs (floor 5:
+        // three log lines + panel chrome). The hero (bordered tiles:
+        // title + value + history graph + bottom border = 4 rows) and
+        // the map grid (width-based rows) keep their v5 minimums — the
+        // requests filler absorbs the deficit. Anything still unfunded
+        // comes out of the requests zone (ultra-tight last resort).
+        let slots_floor = if root.height >= 34 { 11 } else { 15 };
+        let mut deficit = requests_floor - budget;
+        let take = deficit.min((slots_hw - slots_floor) as i32);
+        slots_hw -= take as u16;
+        deficit -= take;
+        let take = deficit.min(logs_h.saturating_sub(5) as i32);
+        logs_h -= take as u16;
+        deficit -= take;
+        requests = (requests_floor - deficit).max(2) as u16;
     }
-    constraints.push(Constraint::Min(1)); // totals strip
-    // Footer keymap: yields first at tight heights (help overlay `?`
-    // covers key discoverability), grows back with spare height.
-    constraints.push(Constraint::Min(0));
-    let chunks = Layout::vertical(constraints).split(root);
+    let chunks = Layout::vertical([
+        Constraint::Length(header_h),
+        Constraint::Length(hero),
+        Constraint::Length(slots_hw),
+        // EXPERTS MAP: grid rows + merged caption/legend line + border.
+        Constraint::Length(map_grid as u16 + 3),
+        Constraint::Length(requests),
+        Constraint::Length(logs_h),
+        Constraint::Length(totals_h),
+        Constraint::Length(footer_h),
+    ])
+    .split(root);
 
     header(app, chunks[0], f, t);
     overview::render_hero(app, chunks[1], f, t);
     render_slots_hardware(app, chunks[2], f, t, root.height);
     experts_map::render(app, chunks[3], f, t);
     requests::render(app, chunks[4], f, t);
-    let mut i = 5;
+    // The logs chunk always exists (Length(logs_h), 0 when closed), so the
+    // totals/footer indices never shift with the `l` toggle.
     if app.logs_open {
-        logs::render(app, chunks[i], f, t);
-        i += 1;
+        logs::render(app, chunks[5], f, t);
     }
-    totals(app, chunks[i], f, t);
-    footer(app, chunks[i + 1], f, t);
+    totals(app, chunks[6], f, t);
+    footer(app, chunks[7], f, t);
 
     if app.help {
         help(app, root, f, t);

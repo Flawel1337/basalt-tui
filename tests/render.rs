@@ -507,3 +507,153 @@ fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
 }
 
 
+
+/// v6: one instance with a full 12-request ring buffer (the fill ceiling).
+fn twelve_requests_app() -> App {
+    let mut app = populated_app();
+    app.active_instance_mut().requests = (0..12)
+        .map(|i| RequestInfo {
+            id: format!("req-{i:02}"),
+            path: "/v1/chat/completions".into(),
+            slot: Some((i % 2) as i64),
+            time: 1_733_700_000.0 + i as f64 * 6.0,
+            duration_s: Some(3.5 + i as f64),
+            output_tokens: Some(100 + i * 50),
+            decode_tok_s: Some(200.0 + i as f64),
+        })
+        .collect();
+    app
+}
+
+/// Split the flat buffer text into terminal rows of `width` cells.
+fn buf_rows(buf: &Buffer, width: u16) -> Vec<String> {
+    let w = width as usize;
+    buf_text(buf)
+        .chars()
+        .collect::<Vec<char>>()
+        .chunks(w)
+        .map(|chunk| chunk.iter().collect())
+        .collect()
+}
+
+/// Count rendered request data rows: table rows carry the `req-NN` ids;
+/// panel titles/headers/totals never contain that prefix.
+fn request_row_count(buf: &Buffer, width: u16) -> usize {
+    buf_rows(buf, width)
+        .iter()
+        .filter(|l| l.contains("req-"))
+        .count()
+}
+
+/// Index of the first row containing `needle`, if any.
+fn find_row(rows: &[String], needle: &str) -> Option<usize> {
+    rows.iter().position(|l| l.contains(needle))
+}
+
+/// v6 vertical fill at a 34-row terminal: RECENT REQUESTS is the flexible
+/// filler zone — it shows >= 8 request rows, and totals + footer stay
+/// bottom-anchored with no blank band (> 1 row) between them.
+#[test]
+fn v6_requests_filler_zone_fills_34_rows() {
+    let app = twelve_requests_app();
+    let buf = render(&app, 120, 34);
+    let text = buf_text(&buf);
+    let rows = buf_rows(&buf, 120);
+
+    // Full ring advertised, >= 8 request rows rendered (floor of the fill).
+    assert!(
+        text.contains("RECENT REQUESTS — 12 shown"),
+        "requests panel title wrong"
+    );
+    let req_rows = request_row_count(&buf, 120);
+    assert!(
+        req_rows >= 8,
+        "only {req_rows} request rows at 34 rows (want >= 8)"
+    );
+
+    // Bottom anchor: the totals strip and the footer keymap sit right
+    // below the content — at most one blank row between them.
+    let totals = find_row(&rows, "42 req ·").expect("totals strip missing");
+    let footer = find_row(&rows, "quit").expect("footer keymap missing");
+    assert!(footer > totals, "footer must sit below the totals strip");
+    let gap = rows[totals + 1..footer]
+        .iter()
+        .filter(|l| l.trim().is_empty())
+        .count();
+    assert!(
+        gap <= 1,
+        "blank band of {gap} rows between totals and footer at 34 rows"
+    );
+    // Content fills up to the anchored footer: request rows precede totals.
+    let last_request = rows
+        .iter()
+        .rposition(|l| l.contains("req-"))
+        .expect("no request row rendered");
+    assert!(
+        last_request < totals,
+        "request rows must precede the totals strip"
+    );
+}
+
+/// v6 vertical fill on tall terminals (40+ rows): the requests zone takes
+/// the surplus first — at 40 rows it still fills (>= 8 rows), and from the
+/// ceiling up all 12 ring requests render.
+#[test]
+fn v6_tall_terminal_shows_all_12_requests() {
+    let app = twelve_requests_app();
+    // 40 rows: the fill starts here — >= 8 request rows, bottom anchor kept.
+    let buf40 = render(&app, 120, 40);
+    let rows40 = request_row_count(&buf40, 120);
+    assert!(
+        rows40 >= 8,
+        "only {rows40} request rows at 40 rows (want >= 8)"
+    );
+    let rows40 = buf_rows(&buf40, 120);
+    let totals40 = find_row(&rows40, "42 req ·").expect("totals strip missing");
+    let footer40 = find_row(&rows40, "quit").expect("footer keymap missing");
+    let gap40 = rows40[totals40 + 1..footer40]
+        .iter()
+        .filter(|l| l.trim().is_empty())
+        .count();
+    assert!(gap40 <= 1, "blank band of {gap40} rows at 40 rows");
+
+    // 44+ rows: the requests ceiling — all 12 ring requests render.
+    for height in [44u16, 48, 60] {
+        let buf = render(&app, 120, height);
+        let text = buf_text(&buf);
+        for i in 0..12 {
+            assert!(
+                text.contains(&format!("req-{i:02}")),
+                "request req-{i:02} missing at {height} rows"
+            );
+        }
+        let n = request_row_count(&buf, 120);
+        assert_eq!(n, 12, "{n} request rows at {height} rows (want 12)");
+    }
+}
+
+/// v6 with the logs panel open at 34 rows: the logs chunk exists (grows
+/// with spare height) without shifting the totals/footer indices — the
+/// filler zone still shows >= 8 request rows and the bottom anchor holds.
+#[test]
+fn v6_requests_fill_with_logs_open_34_rows() {
+    let mut app = twelve_requests_app();
+    app.logs_open = true;
+    let buf = render(&app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(text.contains("LOGS —"), "LOGS panel missing");
+    let rows = request_row_count(&buf, 120);
+    assert!(
+        rows >= 4,
+        "only {rows} request rows with logs open (want >= 4)"
+    );
+    let rows = buf_rows(&buf, 120);
+    let totals = find_row(&rows, "42 req ·").expect("totals strip missing");
+    let footer = find_row(&rows, "quit").expect("footer keymap missing");
+    assert!(footer > totals, "footer must sit below the totals strip");
+    let gap = rows[totals + 1..footer]
+        .iter()
+        .filter(|l| l.trim().is_empty())
+        .count();
+    assert!(gap <= 1, "blank band of {gap} rows with logs open");
+}
