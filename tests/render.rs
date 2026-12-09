@@ -1424,3 +1424,37 @@ fn experts_map_caption_grid_dims() {
     );
     assert!(cap.contains("shades = routed"), "shades fragment missing: {cap}");
 }
+
+// ======================================================================
+// v13 — dark field + dot-marker legend + glyph size/row density.
+// ======================================================================
+
+/// v13 task 1: dark field — non-ember map cells keep the default panel
+/// background (no fills); tier identity comes from the glyph foreground
+/// (dim tier hue, >=2 distinct routed shade steps); ember gate unchanged
+/// (inverted tiles keep ember bg + dark fg).
+#[test]
+fn experts_map_dark_field() {
+    let app = experts_fixture(10240, 10240);
+    let buf = render_experts_panel(120, 7, &app);
+    // Field cells (idle grid glyphs): default panel bg, no fills.
+    let field = dim_cells(&buf);
+    assert!(!field.is_empty(), "dark field did not render");
+    assert!(
+        field.iter().all(|c| c.1 == ratatui::style::Color::Reset),
+        "field cells must keep the default panel bg (no fills)"
+    );
+    // Dim tier-hue foregrounds with >=2 distinct routed shade steps.
+    assert!(
+        distinct_dim_shades(&buf) >= 2,
+        "field lacks >=2 dim fg shade steps"
+    );
+    // Ember gate unchanged: inverted tiles keep ember bg + dark fg.
+    let t = basalt_tui::ui::theme::theme(app.theme_idx);
+    let ember = ember_cell_styles(&buf);
+    assert!(!ember.is_empty(), "ember tiles missing");
+    for (fg, bg) in &ember {
+        assert_eq!(*bg, t.ember, "ember tile bg != ember");
+        assert_eq!(*fg, t.ember_fg, "ember tile fg != ember_fg");
+    }
+}
