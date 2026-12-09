@@ -31,7 +31,13 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         );
         return;
     };
-    let bar_w = (inner.width as usize).saturating_sub(38).max(4);
+    // v9 fixed grid: sN(3) | state(8) | meter(20, bracketed) | pct(7,
+    // right-aligned) | ctx label(4) | ctx value(10-wide right-aligned
+    // band). Narrow tiers drop ctx first (<80 inner cols), then pct
+    // (<40); surviving column starts stay constant.
+    let inner_w = inner.width as usize;
+    let show_pct = inner_w >= 40;
+    let show_ctx = inner_w >= 80;
     let mut lines: Vec<Line> = Vec::new();
     for (i, slot) in arr.iter().enumerate().take(inner.height as usize) {
         let id = slot.get("id").and_then(|x| x.as_i64()).unwrap_or(i as i64);
@@ -42,26 +48,35 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         let ctx_used = slot.get("ctx_used").and_then(|x| x.as_f64()).unwrap_or(0.0);
         let n_ctx = slot.get("n_ctx").and_then(|x| x.as_f64()).unwrap_or(0.0);
         let frac = if n_ctx > 0.0 { ctx_used / n_ctx } else { 0.0 };
-        let spans = vec![
+        let mut spans = vec![
             Span::styled(
                 format!("s{id:<2}"),
                 Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
             ),
-            Span::styled(format!("{state:<9}"), Style::new().fg(t.fg)),
-            Span::styled(
+            Span::styled(format!("{state:<8}"), Style::new().fg(t.fg)),
+            // bracketed bar: width 18 fill + 2 brackets = 20 total.
+            Span::styled(widgets::bar_str(frac, 18, true), Style::new().fg(t.warn)),
+        ];
+        if show_pct {
+            spans.push(Span::styled(
+                format!("{:>7}", format::pct(frac)),
+                Style::new().fg(t.fg),
+            ));
+        }
+        if show_ctx {
+            spans.push(Span::styled("ctx ".to_string(), Style::new().fg(t.dim)));
+            spans.push(Span::styled(
                 format!(
-                    "ctx {}/{} ",
-                    format::compact_count(ctx_used),
-                    format::compact_count(n_ctx)
+                    "{:>10}",
+                    format!(
+                        "{}/{}",
+                        format::compact_count(ctx_used),
+                        format::compact_count(n_ctx)
+                    )
                 ),
                 Style::new().fg(t.dim),
-            ),
-            Span::styled(
-                widgets::bar_str(frac, bar_w, true),
-                Style::new().fg(t.warn),
-            ),
-            Span::styled(format!(" {}", format::pct(frac)), Style::new().fg(t.fg)),
-        ];
+            ));
+        }
         // Draft acceptance + expert lookups on a continuation line.
         let offered = slot.get("drafts_offered").and_then(|x| x.as_i64()).unwrap_or(0);
         let accepted = slot.get("drafts_accepted").and_then(|x| x.as_i64()).unwrap_or(0);
@@ -86,7 +101,8 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             }
             lines.push(Line::from(spans));
             lines.push(Line::from(Span::styled(
-                format!("     {}", sub.join(" · ")),
+                // v9: stats indent to the meter start column (11).
+                format!("{:11}{}", "", sub.join(" · ")),
                 Style::new().fg(t.dim),
             )));
         } else {

@@ -904,3 +904,95 @@ fn v6_requests_fill_with_logs_open_34_rows() {
         .count();
     assert!(gap <= 1, "blank band of {gap} rows with logs open");
 }
+
+// ---------------------------------------------------------------------------
+// v9 — SLOTS panel fixed grid.
+// ---------------------------------------------------------------------------
+
+/// Render only the SLOTS panel at the given panel area width (border inset 1).
+fn render_slots(width: u16, app: &App) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(width, 8)).expect("test terminal");
+    term.draw(|f| {
+        let area = ratatui::layout::Rect::new(0, 0, width, 8);
+        ui::slots::render(app, area, f, ui::theme::theme(0));
+    })
+    .expect("draw slots");
+    term.backend().buffer().clone()
+}
+
+/// Two-slot fixture for the v9 grid tests: slot 0 carries draft/hit stats,
+/// slot 1 is a bare idle slot; ctx values 0/262K and 112K/262K.
+fn two_slot_fixture() -> App {
+    let mut app = App::new(vec![Instance::new("slots", "http://slots.invalid")]);
+    let inst = app.active_instance_mut();
+    inst.conn = ConnState::Live;
+    inst.slots = Some(json!([
+        {
+            "id": 0,
+            "state": "idle",
+            "ctx_used": 0.0,
+            "n_ctx": 262144.0,
+            "drafts_offered": 100,
+            "drafts_accepted": 66,
+            "hit": { "vram": 0.946, "peer": 0.0, "cpu": 0.054, "lookups_s": 0.0 }
+        },
+        {
+            "id": 1,
+            "state": "idle",
+            "ctx_used": 112000.0,
+            "n_ctx": 262144.0
+        }
+    ]));
+    app
+}
+
+/// Display column where `needle` first starts in `line`.
+fn col_of(line: &str, needle: &str) -> Option<usize> {
+    line.find(needle)
+        .map(|byte_idx| line[..byte_idx].chars().count())
+}
+
+/// End column of the right-aligned ctx value: last non-space char of the
+/// slot row, ignoring the panel's trailing border + fill padding (the ctx
+/// value is the trailing content group).
+fn ctx_end_col(line: &str) -> Option<usize> {
+    let trimmed = line.trim_end().trim_end_matches('\u{2502}').trim_end();
+    trimmed.chars().count().checked_sub(1)
+}
+
+/// End column of the right-aligned pct field: slot rows always end the
+/// numeric group with '%'.
+fn pct_end_col(line: &str) -> Option<usize> {
+    line.rfind('%')
+        .map(|i| line[..i + 1].chars().count())
+}
+
+#[test]
+fn slots_fixed_grid_columns() {
+    let buf = render_slots(90, &two_slot_fixture()); // inner 88 >= 80: full grid
+    let lines = buf_rows(&buf, 90);
+    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    let s1 = lines.iter().find(|l| l.contains("s1")).unwrap();
+    // All column starts below include the panel's 1-col left border.
+    // v9 plan (content cols): sN(3) | state(8) | meter(20) | pct(7) |
+    // ctx label(4) | ctx band(10) => meter at content col 11.
+    const B: usize = 1; // border inset
+    // meter bracket starts at the same column on both rows
+    assert_eq!(col_of(s0, "["), col_of(s1, "["), "meter start aligned");
+    assert_eq!(col_of(s0, "["), Some(11 + B), "meter fixed start col 11");
+    // meter is 20 wide bracketed on both rows
+    for l in [s0, s1] {
+        assert_eq!(col_of(l, "]").unwrap() - col_of(l, "[").unwrap() + 1, 20);
+    }
+    // pct column: right-aligned 7-wide at fixed end column
+    assert_eq!(pct_end_col(s0), pct_end_col(s1), "pct band aligned");
+    assert_eq!(pct_end_col(s0), Some(38 + B), "pct band ends at col 38");
+    // ctx value right-aligned in its 10-wide band: same band end column
+    assert_eq!(ctx_end_col(s0), ctx_end_col(s1), "ctx band aligned");
+    assert_eq!(ctx_end_col(s0), Some(51 + B), "ctx band ends at col 51");
+    // ctx label at its fixed column (4 incl. trailing space)
+    assert_eq!(col_of(s0, "ctx"), Some(38 + B), "ctx label fixed col");
+    // stats line indents to the meter start
+    let st = lines.iter().find(|l| l.contains("draft")).unwrap();
+    assert_eq!(col_of(st, "draft"), Some(11 + B), "stats indent to meter start");
+}
