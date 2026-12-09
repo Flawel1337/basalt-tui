@@ -401,6 +401,20 @@ fn experts_map_empty_caption_only() {
 /// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
 /// graphs (ramp chars + `max NNN` scale label) over ring-buffer history.
 #[test]
+/// v7: tight units propagate to the hero GPU tile — `\u{b0}C` and `W`
+/// without a preceding space (shared formatters, every view).
+#[test]
+fn hero_gpu_tile_tight_units() {
+    let text = buf_text(&render(&populated_app(), 120, 32));
+    // GPU compact tile: percent/temp/power via the shared formatters
+    // (hardware GPU0 grammar: percent first, no `util` label).
+    assert!(text.contains("64\u{b0}C"), "hero tight temp missing: {text:?}");
+    assert!(text.contains("320 / 400W"), "hero tight power missing: {text:?}");
+    assert!(text.contains("GPU0 87%"), "hero tight util missing: {text:?}");
+    // No spaced-unit leftovers on the hero tile.
+    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked to hero: {text:?}");
+}
+
 fn hero_tiles_render_history_graphs() {
     let mut app = populated_app();
     // Feed a varied history so the graph shows real shape, not one sample.

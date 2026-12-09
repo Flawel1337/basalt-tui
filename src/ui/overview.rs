@@ -143,11 +143,13 @@ fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &
         );
         return;
     };
-    // v4: shared unit formatters (temp `NN °C`, power `N / N W`).
+    // v7: shared unit formatters (tight: `NN°C`, `N / NW`); the value
+    // group mirrors the hardware GPU0 grammar — percent, temp, power —
+    // so the tight values fit the tile without a `util` label.
     let util = g
         .util
-        .map(|u| format!("util {}", format::percent(u)))
-        .unwrap_or_else(|| "util \u{2014}".into());
+        .map(|u| format::percent(u))
+        .unwrap_or_else(|| "\u{2014}".into());
     f.render_widget(
         Paragraph::new(vec![
             Line::from(vec![
@@ -158,9 +160,9 @@ fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &
                 Span::styled(
                     format!(
                         "{}  {}  {}",
+                        util,
                         format::temp(g.temp),
-                        format::power(g.power, g.power_limit),
-                        util
+                        format::power(g.power, g.power_limit)
                     ),
                     Style::new().fg(t.fg),
                 ),
