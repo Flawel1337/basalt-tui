@@ -197,15 +197,16 @@ fn draw_renders_hero_tabbar_and_active_content() {
     }
 }
 
-/// Task 3: the tab bar shows all four labels on its own row, with the
-/// active tab highlighted (accent chip).
+/// Task 3 + r5: the tab bar shows all four labels on its own row, with
+/// the active tab highlighted the mockup way — accent fg, bold +
+/// underline (the accent border-bottom) — not an accent-bg chip.
 #[test]
 fn tab_bar_marks_active_tab() {
     let mut app = populated_app();
     app.view = View::Hardware;
     let buf = render(&app, 100, 30);
-    // Tab-bar row: root inset(1) + title(1) + stats(1) + hero(3) => row 6.
-    let row = 6 * 100;
+    // Tab-bar row: root inset(1) + title(1) + stats(1) + hero(4) => row 7.
+    let row = 7 * 100;
     let row_text: String = buf.content()[row..row + 100]
         .iter()
         .map(|c| c.symbol())
@@ -216,16 +217,108 @@ fn tab_bar_marks_active_tab() {
             "tab label {label:?} missing from tab bar: {row_text:?}"
         );
     }
-    // The active tab (Hardware) carries the highlight: accent-bg cells.
+    // The active tab (Hardware) carries the highlight: accent fg with
+    // bold + underline on its cells (mockup `.tab.on`).
     let t = basalt_tui::ui::theme::theme(0);
     let highlighted = buf.content()[row..row + 100]
         .iter()
-        .filter(|c| c.bg == t.accent)
+        .filter(|c| {
+            c.fg == t.accent
+                && c.modifier.contains(ratatui::style::Modifier::BOLD)
+                && c.modifier.contains(ratatui::style::Modifier::UNDERLINED)
+        })
         .count();
     assert!(
         highlighted >= 4,
-        "active-tab highlight missing ({highlighted} accent cells)"
+        "active-tab highlight missing ({highlighted} accent bold+underlined cells)"
     );
+}
+
+/// r5: the sticky-header bands follow the mockup frame — title row
+/// (brand left, endpoint + status dot right), four-row hero tiles
+/// (label / value+unit / sub-line / sparkline), data-driven tab
+/// badges, and the footer keymap strip.
+#[test]
+fn sticky_header_matches_mockup_frame() {
+    let app = populated_app();
+    let buf = render(&app, 140, 40);
+    let rows = buf_rows(&buf, 140);
+    // Title row (mockup `.titlebar`): brand left, endpoint + dot right.
+    let title = &rows[1];
+    assert!(
+        title.starts_with(" \u{25cf} basalt-tui"),
+        "title brand: {title:?}"
+    );
+    assert!(
+        title.contains("populated.invalid"),
+        "title endpoint: {title:?}"
+    );
+    assert!(
+        title.trim_end().ends_with('\u{25cf}'),
+        "title status dot: {title:?}"
+    );
+    // Hero rows 3..6 (mockup `.hero-tile`): label / value+unit / sub /
+    // sparkline, one element per row, four tiles wide.
+    let label_row = &rows[3];
+    for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
+        assert!(label_row.contains(tile), "hero label {tile}: {label_row:?}");
+    }
+    assert!(
+        label_row.contains("PINNED"),
+        "decode pinned tag: {label_row:?}"
+    );
+    let value_row = &rows[4];
+    assert!(
+        value_row.contains("250.5 tok/s"),
+        "decode value+unit: {value_row:?}"
+    );
+    assert!(
+        value_row.contains("1,800 tok/s"),
+        "prefill value+unit: {value_row:?}"
+    );
+    assert!(
+        value_row.contains("60.0% VRAM"),
+        "experts value+unit: {value_row:?}"
+    );
+    assert!(value_row.contains("64\u{b0}C"), "gpu value: {value_row:?}");
+    let sub_row = &rows[5];
+    assert!(sub_row.contains("RUNNING"), "decode sub: {sub_row:?}");
+    assert!(
+        sub_row.contains("last: TestModel"),
+        "prefill sub: {sub_row:?}"
+    );
+    assert!(sub_row.contains("PCIe"), "experts sub: {sub_row:?}");
+    assert!(sub_row.contains("320 / 400W"), "gpu sub: {sub_row:?}");
+    let spark_row = &rows[6];
+    let blocks = spark_row
+        .chars()
+        .filter(|c| '\u{2581}' <= *c && *c <= '\u{2588}')
+        .count();
+    assert!(blocks >= 4, "sparkline row: {spark_row:?}");
+    // Tab row 7 (mockup `.tabbar`): badges only where data exists —
+    // Requests count, Hardware GPU count, Logs warn/error count; Slots
+    // stays badge-free; right-edge quick hints present at 140 cols.
+    let tab_row = &rows[7];
+    assert!(tab_row.contains("Requests"), "tab row: {tab_row:?}");
+    assert!(
+        tab_row.contains("2\u{26a0}"),
+        "logs warn badge: {tab_row:?}"
+    );
+    assert!(
+        tab_row.contains("freeze: Space"),
+        "tab right hint: {tab_row:?}"
+    );
+    assert!(
+        tab_row.contains("refresh: r"),
+        "tab right hint: {tab_row:?}"
+    );
+    // Footer (mockup `.footer`): keymap strip with accent keys — the
+    // last inner row (root inset + bands above).
+    let footer = &rows[38];
+    for key in ["1-4", "Tab", "u", "x", "b", "Space", "?", "q"] {
+        assert!(footer.contains(key), "footer key {key:?}: {footer:?}");
+    }
+    assert!(footer.contains("unload/load"), "footer u label: {footer:?}");
 }
 
 /// Task 7 acceptance: width smoke check — at ~100×30 and ~140×40 the
@@ -255,7 +348,9 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
                     "stats segment {seg:?} clipped at {width}x{height} ({view:?}): {stats:?}"
                 );
             }
-            // Hero strip: title(1) + stats(1) => hero rows 3..5.
+            // Hero strip (r5, mockup composition): title(1) + stats(1)
+            // => hero rows 3..6 — label row, value+unit row, sub-line
+            // row, sparkline row; tiles stay in order on every row.
             let hero_row = &rows[3];
             let mut last = 0usize;
             for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
@@ -268,8 +363,36 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
                 );
                 last = pos + tile.chars().count();
             }
-            // Tab bar row: inset(1) + title(1) + stats(1) + hero(3) => row 6.
-            let tab_row = &rows[6];
+            // Value row (r5): prominent value + dim unit per tile.
+            let value_row = &rows[4];
+            for expected in ["250.5", "1,800"] {
+                assert!(
+                    value_row.contains(expected),
+                    "hero value {expected:?} missing at {width}x{height} ({view:?}): {value_row:?}"
+                );
+            }
+            assert!(
+                value_row.contains("tok/s"),
+                "hero unit missing at {width}x{height} ({view:?}): {value_row:?}"
+            );
+            // Sub-line row (r5): data-driven sub-lines present.
+            let sub_row = &rows[5];
+            assert!(
+                sub_row.contains("last:"),
+                "hero sub-line missing at {width}x{height} ({view:?}): {sub_row:?}"
+            );
+            // Sparkline row (r5): block sparklines per tile.
+            let spark_row = &rows[6];
+            let blocks = spark_row
+                .chars()
+                .filter(|c| '\u{2581}' <= *c && *c <= '\u{2588}')
+                .count();
+            assert!(
+                blocks >= 4,
+                "hero sparkline missing at {width}x{height} ({view:?}): {spark_row:?}"
+            );
+            // Tab bar row: inset(1) + title(1) + stats(1) + hero(4) => row 7.
+            let tab_row = &rows[7];
             let mut last = 0usize;
             for label in ["Requests", "Slots", "Hardware", "Logs"] {
                 let pos = tab_row.find(label).unwrap_or_else(|| {
@@ -422,9 +545,9 @@ fn dashboard_empty_data() {
         "DECODE",
         "PREFILL",
         "RECENT REQUESTS — 0 shown",
-        // Hero pending states (chip + compact value, never wrapped).
-        "EXPERTS pending...",
-        "GPU data pending...",
+        // Hero pending states (label + pending value + sub-line).
+        "pending... VRAM",
+        "awaiting data",
     ] {
         assert!(
             text.contains(expected),
@@ -664,26 +787,23 @@ fn experts_map_empty_caption_only() {
     assert!(text.contains("\u{2022} vram"), "empty legend strip missing");
 }
 
-/// v7: tight units propagate to the hero GPU tile — `\u{b0}C` and `W`
+/// v7 + r5: tight units propagate to the hero GPU tile — `\u{b0}C`
 /// without a preceding space (shared formatters, every view). The tile
-/// chip carries the "GPU" label; the value keeps the util/temp/power
-/// grammar (the GPU index lives in the Hardware tab's full panel).
+/// label carries "GPU"; the value is the prominent temperature and the
+/// sub-line carries the power · util grammar (the GPU index lives in
+/// the Hardware tab's full panel).
 #[test]
 fn hero_gpu_tile_tight_units() {
     let text = buf_text(&render(&populated_app(), 120, 32));
-    // GPU compact tile: percent/temp/power via the shared formatters
-    // (hardware GPU0 grammar: percent first, no `util` label).
+    // GPU tile: prominent temp value via the shared formatter…
     assert!(
         text.contains("64\u{b0}C"),
         "hero tight temp missing: {text:?}"
     );
+    // …and the power · util sub-line (mockup `.tu` composition).
     assert!(
-        text.contains("320 / 400W"),
-        "hero tight power missing: {text:?}"
-    );
-    assert!(
-        text.contains("87% 64\u{b0}C 320 / 400W"),
-        "hero tight util+temp+power value line missing: {text:?}"
+        text.contains("320 / 400W \u{00b7} 87% util"),
+        "hero power+util sub-line missing: {text:?}"
     );
     // No spaced-unit leftovers on the hero tile.
     assert!(
@@ -692,24 +812,27 @@ fn hero_gpu_tile_tight_units() {
     );
 }
 
-/// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
-/// graphs (ramp chars + `max NNN` scale label) over ring-buffer history.
+/// v3 + r5: DECODE/PREFILL + GPU-util hero tiles render single-line
+/// block sparklines (mockup `.spark`) over ring-buffer history — real
+/// shape, not one flat sample.
 #[test]
 fn hero_tiles_render_history_graphs() {
     let mut app = populated_app();
-    // Feed a varied history so the graph shows real shape, not one sample.
+    // Feed a varied history so the sparkline shows real shape.
     for i in 0..30 {
         app.rings.decode.push(50.0 + (i % 10) as f64 * 20.0);
         app.rings.prefill.push(500.0 + (i % 7) as f64 * 100.0);
     }
     let text = buf_text(&render(&app, 120, 32));
-    // Scale labels present on the tok/s tiles (ring maxima: 250.5 / 1800).
-    assert!(text.contains("max 250"), "decode max label wrong: {text:?}");
-    assert!(text.contains("max 2K"), "prefill max label wrong");
-    // Fine-grained ramp chars rendered (lower blocks, not solid bars).
+    // Distinct ramp blocks across the sparkline rows (shape, not flat).
+    let distinct: std::collections::HashSet<char> = text
+        .chars()
+        .filter(|c| ('\u{2581}'..='\u{2588}').contains(c))
+        .collect();
     assert!(
-        text.contains('\u{2581}') && text.contains('\u{2588}'),
-        "ramp chars missing from hero graphs"
+        distinct.len() >= 3,
+        "sparkline shape missing ({} distinct blocks): {text:?}",
+        distinct.len()
     );
 }
 
@@ -1870,8 +1993,8 @@ fn experts_map_v14_warm_tint_hot_tiles() {
 }
 
 /// r2 smoke check: fixed chrome must not clip at narrow and wide widths.
-/// r3: title(1) + stats(1) + hero(3) + tabs(1) — hero = rows 3..=5,
-/// tab bar = row 6 (per draw()'s chrome layout, root inset 1).
+/// r3/r5: title(1) + stats(1) + hero(4) + tabs(1) — hero = rows 3..=6,
+/// tab bar = row 7 (per draw()'s chrome layout, root inset 1).
 #[test]
 fn tab_structure_width_smoke_100x30_and_140x40() {
     for (width, height) in [(100u16, 30u16), (140u16, 40u16)] {
@@ -1885,15 +2008,15 @@ fn tab_structure_width_smoke_100x30_and_140x40() {
                 .collect()
         };
         // draw() insets via inner(): title row 1, stats row 2, hero rows
-        // 3..=5, tab bar row 6.
-        let hero: String = (3..=5u16).map(&line).collect();
+        // 3..=6 (label / value+unit / sub / sparkline), tab bar row 7.
+        let hero: String = (3..=6u16).map(&line).collect();
         for label in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
             assert!(
                 hero.contains(label),
                 "{width}x{height}: hero tile '{label}' clipped from hero strip"
             );
         }
-        let tabs = line(6);
+        let tabs = line(7);
         for label in ["Requests", "Slots", "Hardware", "Logs"] {
             assert!(
                 tabs.contains(label),
