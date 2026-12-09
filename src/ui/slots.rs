@@ -34,9 +34,9 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // v9 fixed grid: sN(3) | state(8) | meter(20, bracketed) | pct(7,
     // right-aligned) | ctx label(4) | ctx value(10-wide right-aligned
     // band). Narrow tiers drop ctx first (<80 inner cols), then pct
-    // (<40); surviving column starts stay constant.
+    // (<38 = the no-ctx row width); surviving column starts stay constant.
     let inner_w = inner.width as usize;
-    let show_pct = inner_w >= 40;
+    let show_pct = inner_w >= 38;
     let show_ctx = inner_w >= 80;
     let mut lines: Vec<Line> = Vec::new();
     for (i, slot) in arr.iter().enumerate().take(inner.height as usize) {

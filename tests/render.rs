@@ -996,3 +996,25 @@ fn slots_fixed_grid_columns() {
     let st = lines.iter().find(|l| l.contains("draft")).unwrap();
     assert_eq!(col_of(st, "draft"), Some(11 + B), "stats indent to meter start");
 }
+
+#[test]
+fn slots_narrow_tiers() {
+    // Middle tier: <80 inner cols drop ctx first; bar + label + state +
+    // pct survive (3+8+20+7 = 38 fits exactly at inner 38).
+    let buf = render_slots(40, &two_slot_fixture());
+    let lines = buf_rows(&buf, 40);
+    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    assert!(s0.contains('['), "meter survives narrow");
+    assert!(!s0.contains("ctx"), "ctx drops first under 80 inner cols");
+    assert!(s0.contains('%'), "pct survives middle tier");
+    assert!(s0.contains("idle"), "state survives narrow");
+    // Narrowest tier: <38 inner cols also drop pct; bar + label + state
+    // survive with constant starts.
+    let buf = render_slots(34, &two_slot_fixture()); // inner 32
+    let lines = buf_rows(&buf, 34);
+    let s0 = lines.iter().find(|l| l.contains("s0")).unwrap();
+    assert!(s0.contains('['), "meter survives narrowest");
+    assert!(s0.contains("idle"), "state survives narrowest");
+    assert!(!s0.contains('%'), "pct drops at narrowest tier");
+    assert!(!s0.contains("ctx"), "ctx drops at narrowest tier");
+}
