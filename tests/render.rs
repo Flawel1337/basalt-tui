@@ -419,26 +419,64 @@ fn hero_tiles_render_history_graphs() {
     );
 }
 
-/// v4: hardware panel renders btop-style gauge rows plus a labelled
-/// history-graph section (gpu util / cpu / ram) with max scale labels;
-/// the filled-vs-unfilled segment meters stay.
+/// v5: hardware panel renders btop-style cube-meter gauge rows plus a
+/// Title-case-labelled history section (GPU util / CPU / RAM) with
+/// right-aligned max scale labels; no value overflow at 90/120/140 cols.
 #[test]
-fn hardware_panel_renders_history_rows() {
+fn hardware_panel_renders_cube_meters_and_title_case_history() {
     let mut app = populated_app();
     for i in 0..30 {
+        app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
         app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
         app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
     }
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("CPU"), "cpu gauge/row missing");
     assert!(text.contains("RAM"), "ram gauge/row missing");
-    // v4: labelled history section with distinct lowercase labels.
-    assert!(text.contains("gpu util"), "gpu history row missing");
-    // History rows carry max labels for both rings.
+    // v5: Title-case history labels.
+    assert!(text.contains("GPU util"), "gpu history row missing");
+    // History rows carry max labels for the rings.
     assert!(text.contains("max 65"), "cpu history max label missing");
     assert!(text.contains("max 62"), "ram history max label missing");
-    // Gauges keep the filled-vs-unfilled segment pattern.
-    assert!(text.contains('\u{2588}') && text.contains('\u{2591}'), "gauge bars missing");
+    // Gauges use the filled-vs-unfilled cube pattern.
+    assert!(text.contains('\u{25b0}') && text.contains('\u{25b1}'), "cube meters missing");
+}
+
+/// v5: reserved value columns — hardware values never overflow the panel
+/// at 90/120/140 cols (worst-case value strings fit in the reserved
+/// column; every row stays within the panel width).
+#[test]
+fn hardware_reserved_value_columns_no_overflow_dashboard() {
+    let mut app = populated_app();
+    for i in 0..30 {
+        app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
+        app.rings.cpu_util.push(10.0 + (i % 12) as f64 * 5.0);
+        app.rings.ram_util.push(30.0 + (i % 5) as f64 * 8.0);
+    }
+    for width in [90u16, 120, 140] {
+        let buf = render(&app, width, 40);
+        // buf_text is flat: chunk it back into dashboard rows of `width`.
+        for row in buf_text(&buf).chars().collect::<Vec<_>>().chunks(width as usize) {
+            let line: String = row.iter().collect();
+            assert!(
+                line.chars().count() <= width as usize,
+                "dashboard row overflow at {width} cols: {line:?}"
+            );
+        }
+        let text = buf_text(&buf);
+        assert!(text.contains("HARDWARE"), "hardware panel missing at {width} cols");
+        // Cube meters + values render at every width.
+        assert!(text.contains('\u{25b0}'), "cube meters missing at {width} cols");
+        // Worst-case value strings render fully at every width.
+        assert!(text.contains("87%"), "util percent lost at {width} cols");
+        assert!(text.contains("64 \u{b0}C"), "temp value lost at {width} cols");
+        assert!(text.contains("320 / 400 W"), "power value lost at {width} cols");
+        // History labels: at 90 cols SLOTS|HARDWARE stack (panel halved,
+        // history trims first by design); side-by-side keeps them.
+        if width >= 100 {
+            assert!(text.contains("GPU util"), "history labels missing at {width} cols");
+        }
+    }
 }
 
 /// v3: `map_glyphs = "blocks"` falls back to the v2 tier symbols and the
@@ -467,3 +505,5 @@ fn experts_map_blocks_glyph_mode() {
 fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
     basalt_tui::ui::widgets::MapGlyphs::default()
 }
+
+

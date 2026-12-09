@@ -50,27 +50,38 @@ pub fn draw(app: &App, f: &mut Frame) {
         return;
     }
 
-    // Logs panel height when open: a quarter of the screen, clamped.
-    let logs_h = (root.height / 4).clamp(5, 12);
+    // Logs panel height when open: a quarter of the screen, clamped; at
+    // tight heights (<=35 rows) a fifth keeps room for the hardware
+    // section's Min(16) breathing-room spacing.
+    let logs_h = if root.height <= 35 {
+        (root.height / 5).clamp(5, 12)
+    } else {
+        (root.height / 4).clamp(5, 12)
+    };
     let map_rows = experts_map::rows_for(app.logs_open, root.width);
+    // v5: all dashboard zones are Min-sized so a tight terminal compresses
+    // them evenly (the hardware section keeps its Min(16) breathing-room
+    // budget) instead of the solver crushing one panel (e.g. the logs).
     let mut constraints = vec![
         Constraint::Length(1), // header
-        Constraint::Length(5), // hero strip
-        Constraint::Min(10),   // SLOTS | HARDWARE (v4: full hardware section)
-        // EXPERTS MAP: grid rows + caption + legend + border.
-        Constraint::Length(map_rows as u16 + 4),
-        Constraint::Min(4), // RECENT REQUESTS
+        Constraint::Min(4),    // hero: title + value + graph (+ sub w/ spare)
+        Constraint::Min(16),   // SLOTS | HARDWARE (v5 breathing room)
+        // EXPERTS MAP: grid rows + merged caption/legend line + border.
+        Constraint::Min(map_rows as u16 + 3),
+        Constraint::Min(5), // RECENT REQUESTS: title + header + 2 rows
     ];
     if app.logs_open {
-        constraints.push(Constraint::Length(logs_h));
+        constraints.push(Constraint::Min(logs_h)); // LOGS: grows with spare
     }
-    constraints.push(Constraint::Length(1)); // totals strip
-    constraints.push(Constraint::Length(1)); // footer keymap
+    constraints.push(Constraint::Min(1)); // totals strip
+    // Footer keymap: yields first at tight heights (help overlay `?`
+    // covers key discoverability), grows back with spare height.
+    constraints.push(Constraint::Min(0));
     let chunks = Layout::vertical(constraints).split(root);
 
     header(app, chunks[0], f, t);
     overview::render_hero(app, chunks[1], f, t);
-    render_slots_hardware(app, chunks[2], f, t);
+    render_slots_hardware(app, chunks[2], f, t, root.height);
     experts_map::render(app, chunks[3], f, t);
     requests::render(app, chunks[4], f, t);
     let mut i = 5;
@@ -87,17 +98,17 @@ pub fn draw(app: &App, f: &mut Frame) {
 }
 
 /// Row 2: SLOTS | HARDWARE side by side (>=100 cols) or stacked (<100).
-fn render_slots_hardware(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+fn render_slots_hardware(app: &App, area: Rect, f: &mut Frame, t: &Theme, term_height: u16) {
     if area.width >= 100 {
         let cols =
             Layout::horizontal([Constraint::Min(0), Constraint::Min(0)]).split(area);
         slots::render(app, cols[0], f, t);
-        hardware::render(app, cols[1], f, t);
+        hardware::render(app, cols[1], f, t, term_height);
     } else {
         let rows =
             Layout::vertical([Constraint::Min(0), Constraint::Min(0)]).split(area);
         slots::render(app, rows[0], f, t);
-        hardware::render(app, rows[1], f, t);
+        hardware::render(app, rows[1], f, t, term_height);
     }
 }
 

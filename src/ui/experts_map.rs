@@ -86,16 +86,19 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let glyphs = app.map_glyphs;
     let mut lines: Vec<Line> = Vec::new();
     let Some(m) = app.active_instance().experts_map.as_ref() else {
-        // Caption-only panel: no experts sampled yet.
+        // Caption-only panel: no experts sampled yet. v5: caption +
+        // legend merged onto one line.
         lines.push(Line::from(Span::styled(
             "no sampled experts yet...",
             Style::new().fg(t.dim),
         )));
-        lines.push(Line::from(Span::styled(
-            "0 of 0 shown",
-            Style::new().fg(t.dim),
-        )));
-        lines.push(legend_line(t, glyphs));
+        let mut caption = Line::from(vec![
+            Span::styled("0 of 0 shown", Style::new().fg(t.dim)),
+            Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
+        ]);
+        let legend = legend_line(t, glyphs);
+        caption.spans.extend(legend.spans);
+        lines.push(caption);
         f.render_widget(Paragraph::new(lines), inner);
         return;
     };
@@ -163,11 +166,20 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             lines.push(Line::from(spans));
         }
     }
-    lines.push(Line::from(Span::styled(
-        format!("{shown} of {total} shown"),
-        Style::new().fg(t.dim),
-    )));
-    lines.push(legend_line(t, glyphs));
+    // v5: caption + legend merged onto one line so the panel fits tighter
+    // terminals (the hardware section keeps Min(16) rows).
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!("{shown} of {total} shown"),
+            Style::new().fg(t.dim),
+        ),
+        Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
+    ]));
+    // Legend spans appended to the same line.
+    let legend = legend_line(t, glyphs);
+    if let Some(last) = lines.last_mut() {
+        last.spans.extend(legend.spans);
+    }
     f.render_widget(Paragraph::new(lines), inner);
 }
 

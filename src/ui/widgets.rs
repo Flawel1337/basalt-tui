@@ -53,9 +53,10 @@ pub fn bar_str(frac: f64, width: usize, bracketed: bool) -> String {
     s
 }
 
-/// v4 discrete-segment meter: `width` discrete segments, filled vs unfilled
-/// (`\u{2588}` / `\u{2591}`), never a solid slab. Used by the btop-style
-/// hardware rows; callers keep the width bounded so segments stay readable.
+/// v5 discrete cube meter: `width` discrete cube segments, filled vs
+/// unfilled (`\u{25b0}` / `\u{25b1}` — squares with built-in gaps, btop-like),
+/// never a solid slab. Used by the hardware rows; callers keep the width
+/// bounded so segments stay readable.
 pub fn segment_meter(frac: f64, width: usize) -> String {
     let frac = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
     let mut filled = (frac * width as f64).round() as usize;
@@ -64,7 +65,7 @@ pub fn segment_meter(frac: f64, width: usize) -> String {
         filled = 1;
     }
     (0..width)
-        .map(|i| if i < filled { '\u{2588}' } else { '\u{2591}' })
+        .map(|i| if i < filled { '\u{25b0}' } else { '\u{25b1}' })
         .collect()
 }
 
@@ -147,22 +148,32 @@ pub fn max_label(horizon: f64) -> String {
     format!("max {}", crate::format::compact_count(horizon))
 }
 
-/// History-graph line: fine-grained ramp chars over the series (recent-max
-/// scaled) plus a small `max NNN` scale label when there is room.
+/// Minimum history-graph width before the max-label column is reserved;
+/// callers size the graph so the reserved column never collides with it.
+pub const MAX_GRAPH_MIN: usize = 8;
+
+/// v5 history-graph line: fine-grained ramp chars over the series
+/// (recent-max scaled) + the `max NNN` scale right-aligned in its own
+/// reserved column (MAX_LABEL_W wide, +1 space separator). Below
+/// MAX_GRAPH_MIN + MAX_LABEL_W + 1 the label column is dropped so the
+/// graph never overflows.
 pub fn history_graph_line(
     values: &[f64],
     width: usize,
     style: Style,
     label_style: Style,
 ) -> Line<'static> {
-    let horizon = graph_horizon(values);
-    let label = max_label(horizon);
-    let label_w = label.chars().count();
-    if width >= label_w + 3 {
-        let (graph, _) = history_graph(values, width - label_w - 1);
+    const MAX_LABEL_W: usize = 8;
+    if width >= MAX_GRAPH_MIN + MAX_LABEL_W + 1 {
+        let graph_w = width - MAX_LABEL_W - 1;
+        let (graph, _) = history_graph(values, graph_w);
+        let horizon = graph_horizon(values);
         Line::from(vec![
             Span::styled(graph, style),
-            Span::styled(format!(" {label}"), label_style),
+            Span::styled(
+                format!(" {:>width$}", max_label(horizon), width = MAX_LABEL_W),
+                label_style,
+            ),
         ])
     } else {
         let (graph, _) = history_graph(values, width);
@@ -315,15 +326,16 @@ mod tests {
 
     #[test]
     fn segment_meter_filled_vs_unfilled() {
-        assert_eq!(segment_meter(0.5, 4), "\u{2588}\u{2588}\u{2591}\u{2591}");
-        assert_eq!(segment_meter(1.0, 3), "\u{2588}\u{2588}\u{2588}");
-        assert_eq!(segment_meter(0.0, 3), "\u{2591}\u{2591}\u{2591}");
+        // v5 cube glyphs: filled \u{25b0} vs unfilled \u{25b1}.
+        assert_eq!(segment_meter(0.5, 4), "\u{25b0}\u{25b0}\u{25b1}\u{25b1}");
+        assert_eq!(segment_meter(1.0, 3), "\u{25b0}\u{25b0}\u{25b0}");
+        assert_eq!(segment_meter(0.0, 3), "\u{25b1}\u{25b1}\u{25b1}");
         // Out-of-range fracs clamp; exact width preserved.
-        assert_eq!(segment_meter(2.5, 2), "\u{2588}\u{2588}");
-        assert_eq!(segment_meter(-1.0, 2), "\u{2591}\u{2591}");
-        assert_eq!(segment_meter(f64::NAN, 3), "\u{2591}\u{2591}\u{2591}");
+        assert_eq!(segment_meter(2.5, 2), "\u{25b0}\u{25b0}");
+        assert_eq!(segment_meter(-1.0, 2), "\u{25b1}\u{25b1}");
+        assert_eq!(segment_meter(f64::NAN, 3), "\u{25b1}\u{25b1}\u{25b1}");
         // Non-zero usage always shows at least one filled segment.
-        assert_eq!(segment_meter(0.01, 20), "\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}");
+        assert_eq!(segment_meter(0.01, 20), "\u{25b0}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}");
     }
 
     #[test]
@@ -370,12 +382,15 @@ mod tests {
             Style::new(),
         );
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("max 30"), "missing max label: {text:?}");
+        // v5: ramp graph + `max NNN` right-aligned in its reserved column.
         assert!(text.contains('\u{2588}'), "missing full ramp char: {text:?}");
-        // Narrow widths drop the label instead of overflowing.
+        assert!(text.contains("max 30"), "missing max label: {text:?}");
+        assert_eq!(text.chars().count(), 20, "row width not honoured: {text:?}");
+        // Narrow widths drop the label column instead of overflowing.
         let line = history_graph_line(&[10.0], 4, Style::new(), Style::new());
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(!text.contains("max"), "label leaked at narrow width: {text:?}");
+        assert_eq!(text.chars().count(), 4, "narrow graph width wrong: {text:?}");
     }
 
     #[test]
