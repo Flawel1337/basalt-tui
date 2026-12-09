@@ -29,7 +29,7 @@ impl MockServer {
                 if reader.read_line(&mut line).is_err() {
                     continue;
                 }
-                let parts: Vec<&str> = line.trim().split_whitespace().collect();
+                let parts: Vec<&str> = line.split_whitespace().collect();
                 if parts.len() < 2 {
                     continue;
                 }

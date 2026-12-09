@@ -8,7 +8,7 @@ pub fn tok_s(v: Option<f64>) -> String {
                 let s = (x.round() as i64).to_string();
                 let mut out = String::new();
                 for (idx, c) in s.chars().enumerate() {
-                    if idx > 0 && (s.len() - idx) % 3 == 0 {
+                    if idx > 0 && (s.len() - idx).is_multiple_of(3) {
                         out.push(',');
                     }
                     out.push(c);
@@ -30,7 +30,7 @@ pub fn count(v: i64) -> String {
         let s = v.to_string();
         let mut out = String::new();
         for (idx, c) in s.chars().enumerate() {
-            if idx > 0 && (s.len() - idx) % 3 == 0 {
+            if idx > 0 && (s.len() - idx).is_multiple_of(3) {
                 out.push(',');
             }
             out.push(c);

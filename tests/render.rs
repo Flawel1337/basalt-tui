@@ -643,7 +643,7 @@ fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
     let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
     term.draw(|f| {
         let area = ratatui::layout::Rect::new(0, 0, width, height);
-        ui::hardware::render(app, area, f, &ui::theme::theme(0), height);
+        ui::hardware::render(app, area, f, ui::theme::theme(0), height);
     })
     .expect("draw");
     term.backend().buffer().clone()
@@ -939,13 +939,13 @@ fn twelve_requests_app() -> App {
         .map(|i| RequestInfo {
             id: format!("req-{i:02}"),
             path: "/v1/chat/completions".into(),
-            slot: Some((i % 2) as i64),
+            slot: Some((i % 2)),
             time: 1_733_700_000.0 + i as f64 * 6.0,
             duration_s: Some(3.5 + i as f64),
             output_tokens: Some(100 + i * 50),
             decode_tok_s: Some(200.0 + i as f64),
-            prompt_tokens: Some(117_898 - i as i64 * 1_000),
-            reused: Some(117_608 - i as i64 * 1_000),
+            prompt_tokens: Some(117_898 - i * 1_000),
+            reused: Some(117_608 - i * 1_000),
             ttft_s: Some(0.34 + i as f64 * 0.01),
             hit_rate: Some(0.889 - i as f64 * 0.01),
             finish: Some("stop".into()),
@@ -1731,7 +1731,7 @@ fn experts_map_dot_legend() {
     assert!(!legend.contains('█'), "no block glyphs in legend");
     // v14: dots carry the FULL tier hue (brighter, still just • markers).
     let hues = [t.good, t.accent2, t.warn, t.panel];
-    let row = &wide.content()[120 as usize..2 * 120 as usize];
+    let row = &wide.content()[120_usize..2 * 120_usize];
     let dots: Vec<_> = row
         .iter()
         .filter(|c| c.symbol() == "\u{2022}")

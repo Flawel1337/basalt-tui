@@ -272,19 +272,19 @@ impl Rings {
                 self.gpu_util.push(x);
             }
             // v7: VRAM utilization sample for the merged-row sparkline.
-            if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
-                if tt > 0.0 {
-                    self.vram_util.push(u / tt * 100.0);
-                }
+            if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total)
+                && tt > 0.0
+            {
+                self.vram_util.push(u / tt * 100.0);
             }
         }
         if let Some(x) = m.cpu_util {
             self.cpu_util.push(x);
         }
-        if let (Some(u), Some(tt)) = (m.ram_used, m.ram_total) {
-            if tt > 0.0 {
-                self.ram_util.push(u / tt * 100.0);
-            }
+        if let (Some(u), Some(tt)) = (m.ram_used, m.ram_total)
+            && tt > 0.0
+        {
+            self.ram_util.push(u / tt * 100.0);
         }
     }
 }
@@ -462,13 +462,13 @@ impl App {
             let mut n = 0usize;
             let (mut vram, mut peer, mut cpu) = (0.0f64, 0.0f64, 0.0f64);
             for slot in arr {
-                if let Some(hit) = slot.get("hit") {
-                    if let Some(x) = hit.get("vram").and_then(|x| x.as_f64()) {
-                        vram += x;
-                        peer += hit.get("peer").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        cpu += hit.get("cpu").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        n += 1;
-                    }
+                if let Some(hit) = slot.get("hit")
+                    && let Some(x) = hit.get("vram").and_then(|x| x.as_f64())
+                {
+                    vram += x;
+                    peer += hit.get("peer").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    cpu += hit.get("cpu").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    n += 1;
                 }
             }
             if n > 0 {

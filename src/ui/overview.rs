@@ -168,7 +168,7 @@ fn render_gpu_compact(
     // so the tight values fit the tile without a `util` label.
     let util = g
         .util
-        .map(|u| format::percent(u))
+        .map(format::percent)
         .unwrap_or_else(|| "\u{2014}".into());
     f.render_widget(
         Paragraph::new(vec![
@@ -194,10 +194,11 @@ fn render_gpu_compact(
                 Style::new().fg(t.dim),
             ),
             Line::from(Span::styled(
-                g.throttle
-                    .is_empty()
-                    .then(|| "no throttle".to_string())
-                    .unwrap_or_else(|| format!("throttle: {}", g.throttle)),
+                if g.throttle.is_empty() {
+                    "no throttle".to_string()
+                } else {
+                    format!("throttle: {}", g.throttle)
+                },
                 if g.throttle.is_empty() {
                     Style::new().fg(t.dim)
                 } else {

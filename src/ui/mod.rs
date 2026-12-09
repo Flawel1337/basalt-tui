@@ -413,7 +413,7 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 crate::format::temp(g.temp),
                 crate::format::power(g.power, None),
                 g.util
-                    .map(|x| crate::format::percent(x))
+                    .map(crate::format::percent)
                     .unwrap_or_else(|| "?".into()),
             ),
             Style::new().fg(t.fg),

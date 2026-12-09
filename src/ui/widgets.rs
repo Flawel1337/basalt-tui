@@ -176,7 +176,7 @@ pub fn history_graph_line(
     label_style: Style,
 ) -> Line<'static> {
     const MAX_LABEL_W: usize = 8;
-    if width >= MAX_GRAPH_MIN + MAX_LABEL_W + 1 {
+    if width > MAX_GRAPH_MIN + MAX_LABEL_W {
         let graph_w = width - MAX_LABEL_W - 1;
         let (graph, _) = history_graph(values, graph_w);
         let horizon = graph_horizon(values);

@@ -81,17 +81,17 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16
             wide,
         ));
     }
-    if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total) {
-        if tt > 0.0 {
-            rows.push(hardware_row(
-                "RAM",
-                u / tt,
-                Some(&app.rings.ram_util.values()),
-                vec![(format::mem(Some(u), Some(tt)), t.mem)],
-                t,
-                wide,
-            ));
-        }
+    if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total)
+        && tt > 0.0
+    {
+        rows.push(hardware_row(
+            "RAM",
+            u / tt,
+            Some(&app.rings.ram_util.values()),
+            vec![(format::mem(Some(u), Some(tt)), t.mem)],
+            t,
+            wide,
+        ));
     }
     // Conditional PCIe text rows at the panel bottom (trim first when
     // the panel is too short).
@@ -145,17 +145,17 @@ fn gpu_rows(g: &GpuInfo, rings: &Rings, t: &Theme, wide: bool) -> Vec<Line<'stat
         t,
         wide,
     ));
-    if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
-        if tt > 0.0 {
-            rows.push(hardware_row(
-                "VRAM",
-                u / tt,
-                Some(&rings.vram_util.values()),
-                vec![(format::mem(Some(u), Some(tt)), t.mem)],
-                t,
-                wide,
-            ));
-        }
+    if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total)
+        && tt > 0.0
+    {
+        rows.push(hardware_row(
+            "VRAM",
+            u / tt,
+            Some(&rings.vram_util.values()),
+            vec![(format::mem(Some(u), Some(tt)), t.mem)],
+            t,
+            wide,
+        ));
     }
     rows
 }
@@ -181,14 +181,12 @@ fn hardware_row(
             Style::new().fg(t.accent),
         ),
     ];
-    if spark_wide {
-        if let Some(sp) = spark {
-            // Inline sparkline: ramp chars over the ring buffer, scaled
-            // to the recent-window max; no `max NNN` label — the value
-            // column already carries the current value.
-            let ramp = widgets::history_graph(sp, SPARK_W).0;
-            spans.push(Span::styled(format!(" {ramp}"), Style::new().fg(t.spark)));
-        }
+    if spark_wide && let Some(sp) = spark {
+        // Inline sparkline: ramp chars over the ring buffer, scaled
+        // to the recent-window max; no `max NNN` label — the value
+        // column already carries the current value.
+        let ramp = widgets::history_graph(sp, SPARK_W).0;
+        spans.push(Span::styled(format!(" {ramp}"), Style::new().fg(t.spark)));
     }
     // Pad to the fixed value-column start so values never shift.
     let used = LABEL_W + METER_W + if spark_wide { 1 + SPARK_W } else { 0 };
@@ -273,7 +271,7 @@ mod tests {
         terminal
             .draw(|f| {
                 let area = ratatui::layout::Rect::new(0, 0, width, height);
-                hardware::render(app, area, f, &theme::theme(0), height);
+                hardware::render(app, area, f, theme::theme(0), height);
             })
             .unwrap();
         let buf = terminal.backend().buffer().clone();
@@ -454,17 +452,14 @@ mod tests {
         // Find the GPU gauge row and check value spans carry the kind colours.
         let row = colors
             .iter()
-            .find(|row| row.iter().any(|c| *c == t.fg) && row.iter().any(|c| *c == t.temp))
+            .find(|row| row.contains(&t.fg) && row.contains(&t.temp))
             .expect("GPU row with temp colour");
-        assert!(
-            row.iter().any(|c| *c == t.accent),
-            "percent value not accent-coloured"
-        );
-        assert!(row.iter().any(|c| *c == t.power), "power value not cyan");
+        assert!(row.contains(&t.accent), "percent value not accent-coloured");
+        assert!(row.contains(&t.power), "power value not cyan");
         // A memory row carries the violet mem colour.
         let mem_row = colors
             .iter()
-            .find(|row| row.iter().any(|c| *c == t.mem))
+            .find(|row| row.contains(&t.mem))
             .expect("row with mem colour");
         assert!(!mem_row.is_empty());
     }
