@@ -330,3 +330,22 @@ Wireframe:
 |  CPU   ▰▰▰▰▰▱▱▱▱▱▱▱▱  ▁▁▂▁▁▁▂▃▂   1%                                      |
 |  RAM   ▰▰▰▰▰▰▰▰▰▰▱▱▱  ▃▂▂▁▂▃▅▂▁  35.1 / 62.7GiB                           |
 ```
+
+### v7.1 — transient status lifecycle (owner bug report 2026-12-09)
+
+Owner: pressing `r` shows "Refreshing..." forever and appears to do nothing.
+Root cause in src/main.rs: `app.status` is set on key/action events (lines ~305,
+317, 330, 339: error, evict, browser, refresh) but is never reset — the refresh
+fetch itself runs (poller select arm wakes and refetches), only the label sticks.
+
+1. **Clear transient status on success:** when a successful poll message
+   (Metrics/Slots/Logs/Health) arrives for the ACTIVE instance, set
+   `app.status = None` and `app.dirty = true` — this retires "Refreshing...",
+   "Evicting conversation cache..." and "Opened <url> in browser" after the next
+   successful poll (~1 s), while error statuses also retire on the next success.
+2. **No behaviour change otherwise:** refresh signal still wakes the poller
+   immediately; keymap and rendering unchanged.
+3. **Tests:** integration test — press `r` (status == "Refreshing..."), feed a
+   successful Metrics msg for the active instance, assert status cleared; same
+   for the evict action message.
+4. Rendering/layout/keys untouched.
