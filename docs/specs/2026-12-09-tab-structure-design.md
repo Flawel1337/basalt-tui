@@ -163,3 +163,21 @@ Requests-tab fixes; everything else from r6 stays.
   (dedupe by id, newest first, retain up to MAX_RETAINED_REQUESTS = 500). The
   full-height scrolling table then shows far more history, growing as
   requests accumulate.
+
+## r8 slots-tab amendment (2026-12-09 — owner live re-check)
+
+Owner verdict: Requests tab approved ("way better"); Slots tab next. Two
+issues + directive:
+
+- **Card size:** slot cards currently stretch to full height (the card band is
+  `Min(0)` so it absorbs all leftover height). Match the mockup instead:
+  compact, content-sized cards; the grid + summary panel stack in the content
+  band with the leftover space breathing below rather than stretching cards.
+- **Stable information:** card fields currently render conditionally, so rows
+  pop in/out between polls — distracting. Every card gets a fixed row
+  structure: all fields always rendered with placeholders ("—", "idle", "0")
+  when a value is absent, so the layout never shifts.
+- **Follow the mockup:** `mockups/slots.html` (+ `style.css`) is the visual
+  reference for card composition (status, fluid ctx meter, used/total tokens,
+  generations, resident experts) and the slot-summary panel; the grid adapts
+  to the live slot count (2 slots → 2 cards, not a forced 2×2).
