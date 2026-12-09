@@ -376,3 +376,31 @@ already carry prompt_tokens, reused, ttft_s, hit_rate, finish — surface them.
    fixed numeric start, truncation, K-notation); integration test for the new
    RequestInfo fields parsing.
 6. Keys, panel layout, filler rules unchanged.
+
+### v9 — slots panel fixed grid (owner-approved direction B + ctx column, 2026-12-09)
+
+Owner: declutter SLOTS; bars and every text group on shared fixed columns, ctx
+included. Direction B (bar-first) with the ctx value given its own aligned
+column.
+
+1. **Row-1 column plan (all slots share it):**
+   `sN`(3) │ `state`(8, e.g. idle/decoding) │ meter bar fixed start, width 20
+   (bracket style `[▰…▰]` as now) │ percent fixed column (7 wide, right-aligned,
+   `0.0%`/`42.8%`) │ `ctx` label fixed column (4 incl. trailing space) │ ctx
+   value right-aligned in a 10-wide band (`     0/262K`, `112K/262K`).
+2. **Row-2 stats line:** indented to the meter-bar start column (fixed), identical
+   indent for every slot; content unchanged (draft · VRAM · PCIe · RAM · look/s).
+3. **Narrow tiers:** <80 inner cols per half-panel drop the ctx column first, then
+   the percent column (bar + label + state survive); no variable-width pushes —
+   every column start is a constant.
+4. **Data/keys/layout unchanged:** slot state text, bar fill semantics and the
+   SLOTS|HARDWARE row split stay as in v6/v7; only the row grammar changes.
+5. **Tests:** render tests assert fixed column starts for bar/pct/ctx-value across
+   ≥2 slots and both width tiers; existing slots tests updated for the new grid.
+6. Wireframe:
+```
+s0  idle    [▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰]    0.0%  ctx     0/262K
+    draft 65.7% · VRAM 94.6% · PCIe 0.0% · RAM 5.4% · look/s 0
+s1  idle    [▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰]   42.8%  ctx   112K/262K
+    draft 57.8% · VRAM 96.4% · PCIe 0.0% · RAM 3.6% · look/s 0
+```
