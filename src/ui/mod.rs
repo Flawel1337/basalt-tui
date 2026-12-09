@@ -56,7 +56,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     let mut constraints = vec![
         Constraint::Length(1), // header
         Constraint::Length(5), // hero strip
-        Constraint::Min(6),    // SLOTS | HARDWARE
+        Constraint::Min(10),   // SLOTS | HARDWARE (v4: full hardware section)
         // EXPERTS MAP: grid rows + caption + legend + border.
         Constraint::Length(map_rows as u16 + 4),
         Constraint::Min(4), // RECENT REQUESTS
@@ -305,11 +305,13 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     if let Some(g) = inst.gpus.first() {
         lines.push(Line::from(Span::styled(
             format!(
-                "GPU{} {}C {}W util {}%",
+                "GPU{} {} {} util {}",
                 g.index,
-                g.temp.map(|x| format!("{x:.0}")).unwrap_or_else(|| "?".into()),
-                g.power.map(|x| format!("{x:.0}")).unwrap_or_else(|| "?".into()),
-                g.util.map(|x| format!("{x:.0}")).unwrap_or_else(|| "?".into()),
+                crate::format::temp(g.temp),
+                crate::format::power(g.power, None),
+                g.util
+                    .map(|x| crate::format::percent(x))
+                    .unwrap_or_else(|| "?".into()),
             ),
             Style::new().fg(t.fg),
         )));

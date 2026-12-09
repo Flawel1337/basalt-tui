@@ -419,8 +419,9 @@ fn hero_tiles_render_history_graphs() {
     );
 }
 
-/// v3: hardware panel renders labeled CPU + RAM history graph rows in the
-/// same fine-grained style; the filled-vs-unfilled gauges stay.
+/// v4: hardware panel renders btop-style gauge rows plus a labelled
+/// history-graph section (gpu util / cpu / ram) with max scale labels;
+/// the filled-vs-unfilled segment meters stay.
 #[test]
 fn hardware_panel_renders_history_rows() {
     let mut app = populated_app();
@@ -431,10 +432,12 @@ fn hardware_panel_renders_history_rows() {
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("CPU"), "cpu gauge/row missing");
     assert!(text.contains("RAM"), "ram gauge/row missing");
+    // v4: labelled history section with distinct lowercase labels.
+    assert!(text.contains("gpu util"), "gpu history row missing");
     // History rows carry max labels for both rings.
     assert!(text.contains("max 65"), "cpu history max label missing");
     assert!(text.contains("max 62"), "ram history max label missing");
-    // Gauges keep the filled-vs-unfilled bar pattern.
+    // Gauges keep the filled-vs-unfilled segment pattern.
     assert!(text.contains('\u{2588}') && text.contains('\u{2591}'), "gauge bars missing");
 }
 

@@ -53,6 +53,21 @@ pub fn bar_str(frac: f64, width: usize, bracketed: bool) -> String {
     s
 }
 
+/// v4 discrete-segment meter: `width` discrete segments, filled vs unfilled
+/// (`\u{2588}` / `\u{2591}`), never a solid slab. Used by the btop-style
+/// hardware rows; callers keep the width bounded so segments stay readable.
+pub fn segment_meter(frac: f64, width: usize) -> String {
+    let frac = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let mut filled = (frac * width as f64).round() as usize;
+    // Non-zero usage always shows at least one filled segment.
+    if frac > 0.0 && filled == 0 {
+        filled = 1;
+    }
+    (0..width)
+        .map(|i| if i < filled { '\u{2588}' } else { '\u{2591}' })
+        .collect()
+}
+
 /// Labeled gauge bar line, e.g. `CTX  [#####-----]  42%`.
 pub fn gauge_line<'a>(
     label: &'a str,
@@ -296,6 +311,19 @@ mod tests {
         // Out-of-range fracs clamp.
         assert_eq!(bar_str(2.5, 2, false), "\u{2588}\u{2588}");
         assert_eq!(bar_str(-1.0, 2, false), "\u{2591}\u{2591}");
+    }
+
+    #[test]
+    fn segment_meter_filled_vs_unfilled() {
+        assert_eq!(segment_meter(0.5, 4), "\u{2588}\u{2588}\u{2591}\u{2591}");
+        assert_eq!(segment_meter(1.0, 3), "\u{2588}\u{2588}\u{2588}");
+        assert_eq!(segment_meter(0.0, 3), "\u{2591}\u{2591}\u{2591}");
+        // Out-of-range fracs clamp; exact width preserved.
+        assert_eq!(segment_meter(2.5, 2), "\u{2588}\u{2588}");
+        assert_eq!(segment_meter(-1.0, 2), "\u{2591}\u{2591}");
+        assert_eq!(segment_meter(f64::NAN, 3), "\u{2591}\u{2591}\u{2591}");
+        // Non-zero usage always shows at least one filled segment.
+        assert_eq!(segment_meter(0.01, 20), "\u{2588}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}");
     }
 
     #[test]

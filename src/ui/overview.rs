@@ -143,14 +143,10 @@ fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &
         );
         return;
     };
-    let power = match (g.power, g.power_limit) {
-        (Some(p), Some(l)) => format!("{:.0}/{:.0}W", p, l),
-        (Some(p), None) => format!("{:.0}W", p),
-        _ => "\u{2014}".to_string(),
-    };
+    // v4: shared unit formatters (temp `NN °C`, power `N / N W`).
     let util = g
         .util
-        .map(|u| format!("util {:.0}%", u))
+        .map(|u| format!("util {}", format::percent(u)))
         .unwrap_or_else(|| "util \u{2014}".into());
     f.render_widget(
         Paragraph::new(vec![
@@ -161,9 +157,9 @@ fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &
                 ),
                 Span::styled(
                     format!(
-                        "{}C  {}  {}",
-                        g.temp.map(|x| format!("{x:.0}")).unwrap_or("\u{2014}".into()),
-                        power,
+                        "{}  {}  {}",
+                        format::temp(g.temp),
+                        format::power(g.power, g.power_limit),
                         util
                     ),
                     Style::new().fg(t.fg),

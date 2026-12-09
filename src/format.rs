@@ -112,6 +112,58 @@ pub fn clock(ts: f64) -> String {
     )
 }
 
+/// v4 hardware value formatters — one set reused by every view that shows
+/// hardware numbers (hardware panel, hero GPU tile, compact fallback).
+
+/// Temperature as btop does it: `44 °C` (space + degree sign). `None` -> em dash.
+pub fn temp(v: Option<f64>) -> String {
+    match v {
+        Some(x) if x.is_finite() => format!("{:.0} \u{b0}C", x),
+        _ => "\u{2014}".into(),
+    }
+}
+
+/// Power against its limit: `35 / 360 W`; no limit -> `35 W`; `None` -> em dash.
+pub fn power(used: Option<f64>, limit: Option<f64>) -> String {
+    match (used, limit) {
+        (Some(u), Some(l)) if u.is_finite() && l.is_finite() && l > 0.0 => {
+            format!("{:.0} / {:.0} W", u, l)
+        }
+        (Some(u), _) if u.is_finite() => format!("{:.0} W", u),
+        _ => "\u{2014}".into(),
+    }
+}
+
+/// Memory pair in one shared unit: `14.8 / 15.9 GiB`. The unit is chosen
+/// from the total so both sides read in the same scale; `None`-ish totals
+/// fall back to em dash.
+pub fn mem(used: Option<f64>, total: Option<f64>) -> String {
+    match (used, total) {
+        (Some(u), Some(t)) if u.is_finite() && t.is_finite() && t > 0.0 => {
+            // Pick the unit from the total, then scale both values into it.
+            let units = ["B", "KiB", "MiB", "GiB", "TiB"];
+            let mut v = t;
+            let mut idx = 0;
+            while v >= 1024.0 && idx < units.len() - 1 {
+                v /= 1024.0;
+                idx += 1;
+            }
+            let factor = 1024f64.powi(idx as i32);
+            format!("{:.1} / {:.1} {}", u / factor, v, units[idx])
+        }
+        _ => "\u{2014}".into(),
+    }
+}
+
+/// Whole-percent usage value: `2%` (hardware-panel style, no decimals).
+pub fn percent(v: f64) -> String {
+    if v.is_finite() {
+        format!("{:.0}%", v)
+    } else {
+        "\u{2014}".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +228,40 @@ mod tests {
     fn clock_formatting() {
         assert_eq!(clock(39_634.0), "11:00:34");
         assert_eq!(clock(0.0), "\u{2014}");
+    }
+
+    #[test]
+    fn temp_space_degree_formatting() {
+        assert_eq!(temp(Some(46.0)), "46 \u{b0}C");
+        assert_eq!(temp(Some(43.7)), "44 \u{b0}C");
+        assert_eq!(temp(None), "\u{2014}");
+        assert_eq!(temp(Some(f64::NAN)), "\u{2014}");
+    }
+
+    #[test]
+    fn power_watt_formatting() {
+        assert_eq!(power(Some(35.0), Some(360.0)), "35 / 360 W");
+        assert_eq!(power(Some(120.4), None), "120 W");
+        assert_eq!(power(None, Some(360.0)), "\u{2014}");
+        assert_eq!(power(Some(0.0), Some(0.0)), "0 W");
+    }
+
+    #[test]
+    fn mem_pair_shared_unit() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(mem(Some(14.8 * gib), Some(15.9 * gib)), "14.8 / 15.9 GiB");
+        assert_eq!(mem(Some(34.4 * gib), Some(62.7 * gib)), "34.4 / 62.7 GiB");
+        // Unit chosen from the total; both sides scaled into it.
+        assert_eq!(mem(Some(512.0 * 1024.0 * 1024.0), Some(1024.0 * 1024.0 * 1024.0)), "0.5 / 1.0 GiB");
+        assert_eq!(mem(None, Some(16.0 * gib)), "\u{2014}");
+        assert_eq!(mem(Some(1.0), Some(0.0)), "\u{2014}");
+    }
+
+    #[test]
+    fn percent_whole_number() {
+        assert_eq!(percent(2.0), "2%");
+        assert_eq!(percent(100.0), "100%");
+        assert_eq!(percent(42.6), "43%");
+        assert_eq!(percent(f64::NAN), "\u{2014}");
     }
 }
