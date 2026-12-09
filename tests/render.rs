@@ -363,8 +363,8 @@ fn experts_map_grid_and_stride_caption() {
         "caption hot info missing"
     );
     assert!(text.contains("shades = routed"), "caption shades info missing");
-    // Inline legend strip: colored block swatches per tier.
-    for expected in ["\u{2588}vram", "\u{2588}peer", "\u{2588}ram", "\u{2588}ssd"] {
+    // Inline legend strip: dot markers per tier (v13).
+    for expected in ["\u{2022} vram", "\u{2022} peer", "\u{2022} ram", "\u{2022} ssd"] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
     // The grid itself drew hex glyphs far beyond the single legend marks.
@@ -412,7 +412,7 @@ fn experts_map_empty_caption_only() {
         "empty count caption missing"
     );
     // Wide: the inline legend strip still shows above the caption.
-    assert!(text.contains("\u{2588}vram"), "empty legend strip missing");
+    assert!(text.contains("\u{2022} vram"), "empty legend strip missing");
 }
 
 /// v7: tight units propagate to the hero GPU tile — `\u{b0}C` and `W`
@@ -656,15 +656,15 @@ fn hardware_narrow_drops_spark() {
 }
 
 /// v3/v11: `map_glyphs = "blocks"` uses the v2 tier symbols in the grid;
-/// the inline legend strip shows colored block swatches per tier.
+/// the inline legend strip shows dot markers per tier (v13).
 #[test]
 fn experts_map_blocks_glyph_mode() {
     let mut app = populated_app();
     assert_eq!(app.map_glyphs, widgets_hex_default());
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
     let text = buf_text(&render(&app, 120, 32));
-    // Inline legend strip: colored block swatches per tier.
-    for expected in ["\u{2588}vram", "\u{2588}peer", "\u{2588}ram", "\u{2588}ssd"] {
+    // Inline legend strip: dot markers per tier (v13).
+    for expected in ["\u{2022} vram", "\u{2022} peer", "\u{2022} ram", "\u{2022} ssd"] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
     // Grid drew tier blocks (peer/ram/ssd symbols) beyond the strip marks.
@@ -1243,7 +1243,7 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         wide_rows
             .iter()
-            .any(|l| l.contains("\u{2588}vram") && !l.contains("experts sampled")),
+            .any(|l| l.contains("\u{2022} vram") && !l.contains("experts sampled")),
         "wide inline legend strip missing"
     );
     // Narrow (inner 40 < 60): no standalone strip; caption carries the map.
@@ -1256,7 +1256,7 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         !narrow_rows
             .iter()
-            .any(|l| l.contains("\u{2588}vram") && !l.contains("experts sampled")),
+            .any(|l| l.contains("\u{2022} vram") && !l.contains("experts sampled")),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     // Empty map degrades to caption-only (no panic).
@@ -1457,4 +1457,65 @@ fn experts_map_dark_field() {
         assert_eq!(*bg, t.ember, "ember tile bg != ember");
         assert_eq!(*fg, t.ember_fg, "ember tile fg != ember_fg");
     }
+}
+
+/// v13: the inline legend strip line — the first inner content row
+/// (row 1, directly below the panel's top border/title). Wide panels
+/// carry the dot-marker legend there; narrow panels start the grid.
+fn legend_line(buf: &Buffer, width: u16) -> String {
+    buf_rows(buf, width).get(1).cloned().unwrap_or_default()
+}
+
+/// v13 task 2: dot-marker legend — `• <name>` per tier (dot in dim tier
+/// hue, name in text); inline at inner >= 60, folded into the caption
+/// below that; no block glyphs in the legend row.
+#[test]
+fn experts_map_dot_legend() {
+    let app = experts_fixture(10240, 10240);
+    let t = basalt_tui::ui::theme::theme(app.theme_idx);
+    // Wide (120 cols, inner 118 >= 60): inline dot-marker strip.
+    let wide = render_experts_panel(120, 7, &app);
+    let legend = legend_line(&wide, 120);
+    for name in ["vram", "peer", "ram", "ssd"] {
+        assert!(
+            legend.contains(&format!("\u{2022} {name}")),
+            "legend missing dot marker for {name}: {legend}"
+        );
+    }
+    assert!(!legend.contains('█'), "no block glyphs in legend");
+    // Dots carry dim tier hues (strictly darker than the full tier color).
+    let hues = [t.good, t.accent2, t.warn, t.panel];
+    let row = &wide.content()[120 as usize..2 * 120 as usize];
+    let dots: Vec<_> = row
+        .iter()
+        .filter(|c| c.symbol() == "\u{2022}")
+        .map(|c| c.fg)
+        .collect();
+    assert_eq!(dots.len(), 4, "expected 4 legend dots, got {}", dots.len());
+    for (dot, hue) in dots.iter().zip(hues) {
+        let (ratatui::style::Color::Rgb(d0, d1, d2), ratatui::style::Color::Rgb(h0, h1, h2)) =
+            ( *dot, hue )
+        else {
+            panic!("legend dot/hue must be Rgb, got {dot:?} vs {hue:?}")
+        };
+        assert!(
+            d0 <= h0 && d1 <= h1 && d2 <= h2 && (d0 < h0 || d1 < h1 || d2 < h2),
+            "legend dot not a dim tier hue: {dot:?} vs {hue:?}"
+        );
+    }
+    // Narrow (50 cols, inner 48 < 60): no standalone strip; the legend
+    // folds into the caption instead. Height 14 keeps the wrapped
+    // caption (grid capped at 8 rows) fully inside the panel.
+    let narrow = render_experts_panel(50, 14, &app);
+    let narrow_rows = buf_rows(&narrow, 50);
+    assert!(
+        !legend_line(&narrow, 50).contains("\u{2022} vram"),
+        "narrow should fold the legend into the caption, not a standalone strip"
+    );
+    assert!(
+        narrow_rows
+            .iter()
+            .any(|l| l.contains("\u{2022} vram")),
+        "narrow caption missing the folded dot legend"
+    );
 }

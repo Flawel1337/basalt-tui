@@ -14,10 +14,11 @@
 //! - Adaptive coverage (v11, kept): grid rows adapt to the panel zone
 //!   height (min 3, max 8); experts are stride-sampled evenly so
 //!   shown ≈ rows × inner cols.
-//! - Inline legend strip (v11, kept): one thin row of colored block
-//!   swatches per tier (`█vram █peer █ram █ssd`) above the map when the
-//!   inner width is ≥ 60 cols; narrower maps fold the legend into the
-//!   caption.
+//! - Inline legend strip (v13 dot markers): one thin row of `• <name>`
+//!   markers per tier (dot in the dim tier hue, name in text —
+//!   `• vram · • peer · • ram · • ssd`, no block glyphs) above the map
+//!   when the inner width is ≥ 60 cols; narrower maps fold the legend
+//!   into the caption.
 //! - Self-explaining caption: `{shown} of {total} experts sampled · R×C
 //!   grid · [tile] = hot (<1s, top decile) · shades = routed` where N is
 //!   the rows × inner stride coverage and R×C are the live grid
@@ -29,7 +30,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::state::App;
@@ -110,21 +111,31 @@ fn shade(base: (u8, u8, u8), level: usize) -> Color {
     )
 }
 
-/// v11: colored block swatches per tier — the shared legend encoding used by
-/// the inline strip (wide) and the caption fold (narrow).
-fn tier_swatch_spans(t: &Theme) -> Vec<Span<'static>> {
-    vec![
-        Span::styled("\u{2588}vram  ", Style::new().fg(t.good)),
-        Span::styled("\u{2588}peer  ", Style::new().fg(t.accent2)),
-        Span::styled("\u{2588}ram  ", Style::new().fg(t.warn)),
-        Span::styled("\u{2588}ssd", Style::new().fg(t.panel)),
-    ]
+/// v13: dot-marker legend — `• <name>` per tier (dot in the dim tier
+/// hue, name in text); the shared legend encoding used by the inline
+/// strip (wide) and the caption fold (narrow). No block glyphs.
+fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
+    let tiers = [
+        ("vram", tier_base(t, 0)),
+        ("peer", tier_base(t, 1)),
+        ("ram", tier_base(t, 2)),
+        ("ssd", tier_base(t, 3)),
+    ];
+    let mut spans = Vec::new();
+    for (i, (name, base)) in tiers.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" · ", Style::new().fg(t.dim)));
+        }
+        spans.push(Span::styled("• ", Style::new().fg(shade(base, 1))));
+        spans.push(Span::styled(name, Style::new().fg(t.fg)));
+    }
+    spans
 }
 
-/// v11: inline legend strip — one thin row above the map (shown when the
-/// inner width is ≥ [`LEGEND_MIN_INNER`]).
+/// v13: inline legend strip — one thin row of `• <name>` dot markers
+/// above the map (shown when the inner width is ≥ [`LEGEND_MIN_INNER`]).
 fn legend_strip_line(t: &Theme) -> Line<'static> {
-    Line::from(tier_swatch_spans(t))
+    Line::from(tier_legend_spans(t))
 }
 
 /// v12: self-explaining caption — `N of TOTAL experts sampled · R×C grid ·
@@ -161,7 +172,7 @@ fn caption_line(
     ]);
     if !legend_strip {
         caption.push_span(Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)));
-        caption.spans.extend(tier_swatch_spans(t));
+        caption.spans.extend(tier_legend_spans(t));
     }
     caption
 }
@@ -195,7 +206,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
         ]));
         lines.push(caption_line(t, 0, 0, rows, inner_w, glyphs.glyph(0, true), legend_strip));
-        f.render_widget(Paragraph::new(lines), inner);
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
         return;
     };
 
@@ -263,5 +274,5 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         legend_strip,
     ));
 
-    f.render_widget(Paragraph::new(lines), inner);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
