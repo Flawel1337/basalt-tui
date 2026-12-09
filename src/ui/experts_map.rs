@@ -130,7 +130,7 @@ pub fn tint_of(base: Color, accent: Color, amount: f64) -> Color {
     Color::Rgb(mix(b0, a0), mix(b1, a1), mix(b2, a2))
 }
 
-/// v13: dot-marker legend — `• <name>` per tier (dot in the dim tier
+/// v13: dot-marker legend — `• <name>` per tier (dot in the full tier
 /// hue, name in text); the shared legend encoding used by the inline
 /// strip (wide) and the caption fold (narrow). No block glyphs.
 fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
@@ -145,7 +145,8 @@ fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
         if i > 0 {
             spans.push(Span::styled(" · ", Style::new().fg(t.dim)));
         }
-        spans.push(Span::styled("• ", Style::new().fg(shade(base, 1))));
+        // v14: brighter legend dots — full tier hue (not the 0.45 dim shade).
+        spans.push(Span::styled("• ", Style::new().fg(Color::Rgb(base.0, base.1, base.2))));
         spans.push(Span::styled(name, Style::new().fg(t.fg)));
     }
     spans

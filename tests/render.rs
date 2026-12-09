@@ -1474,8 +1474,8 @@ fn legend_line(buf: &Buffer, width: u16) -> String {
     buf_rows(buf, width).get(1).cloned().unwrap_or_default()
 }
 
-/// v13 task 2: dot-marker legend — `• <name>` per tier (dot in dim tier
-/// hue, name in text); inline at inner >= 60, folded into the caption
+/// v13 task 2: dot-marker legend — `• <name>` per tier (dot in FULL tier
+/// hue (v14), name in text); inline at inner >= 60, folded into the caption
 /// below that; no block glyphs in the legend row.
 #[test]
 fn experts_map_dot_legend() {
@@ -1491,7 +1491,7 @@ fn experts_map_dot_legend() {
         );
     }
     assert!(!legend.contains('█'), "no block glyphs in legend");
-    // Dots carry dim tier hues (strictly darker than the full tier color).
+    // v14: dots carry the FULL tier hue (brighter, still just • markers).
     let hues = [t.good, t.accent2, t.warn, t.panel];
     let row = &wide.content()[120 as usize..2 * 120 as usize];
     let dots: Vec<_> = row
@@ -1500,16 +1500,8 @@ fn experts_map_dot_legend() {
         .map(|c| c.fg)
         .collect();
     assert_eq!(dots.len(), 4, "expected 4 legend dots, got {}", dots.len());
-    for (dot, hue) in dots.iter().zip(hues) {
-        let (ratatui::style::Color::Rgb(d0, d1, d2), ratatui::style::Color::Rgb(h0, h1, h2)) =
-            ( *dot, hue )
-        else {
-            panic!("legend dot/hue must be Rgb, got {dot:?} vs {hue:?}")
-        };
-        assert!(
-            d0 <= h0 && d1 <= h1 && d2 <= h2 && (d0 < h0 || d1 < h1 || d2 < h2),
-            "legend dot not a dim tier hue: {dot:?} vs {hue:?}"
-        );
+    for (dot, hue) in dots.iter().zip(hues.iter()) {
+        assert_eq!(*dot, *hue, "legend dot not the full tier hue: {dot:?} vs {hue:?}");
     }
     // Narrow (50 cols, inner 48 < 60): no standalone strip; the legend
     // folds into the caption instead. Height 14 keeps the wrapped
