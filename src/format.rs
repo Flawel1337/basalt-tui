@@ -302,7 +302,13 @@ mod tests {
         assert_eq!(mem(Some(14.8 * gib), Some(15.9 * gib)), "14.8 / 15.9GiB");
         assert_eq!(mem(Some(34.4 * gib), Some(62.7 * gib)), "34.4 / 62.7GiB");
         // Unit chosen from the total; both sides scaled into it.
-        assert_eq!(mem(Some(512.0 * 1024.0 * 1024.0), Some(1024.0 * 1024.0 * 1024.0)), "0.5 / 1.0GiB");
+        assert_eq!(
+            mem(
+                Some(512.0 * 1024.0 * 1024.0),
+                Some(1024.0 * 1024.0 * 1024.0)
+            ),
+            "0.5 / 1.0GiB"
+        );
         assert_eq!(mem(None, Some(16.0 * gib)), "\u{2014}");
         assert_eq!(mem(Some(1.0), Some(0.0)), "\u{2014}");
     }

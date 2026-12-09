@@ -54,7 +54,11 @@ pub const LEGEND_MIN_INNER: u16 = 60;
 /// the legend strip, clamped to 3..=8 so very short/tall terminals stay
 /// readable.
 pub fn map_grid_rows(area_height: u16, inner_width: u16) -> usize {
-    let legend = if inner_width >= LEGEND_MIN_INNER { 1 } else { 0 };
+    let legend = if inner_width >= LEGEND_MIN_INNER {
+        1
+    } else {
+        0
+    };
     (area_height.saturating_sub(3 + legend) as usize).clamp(3, 8)
 }
 
@@ -149,7 +153,10 @@ fn tier_legend_spans(t: &Theme) -> Vec<Span<'static>> {
             spans.push(Span::styled(" · ", Style::new().fg(t.dim)));
         }
         // v14: brighter legend dots — full tier hue (not the 0.45 dim shade).
-        spans.push(Span::styled("• ", Style::new().fg(Color::Rgb(base.0, base.1, base.2))));
+        spans.push(Span::styled(
+            "• ",
+            Style::new().fg(Color::Rgb(base.0, base.1, base.2)),
+        ));
         spans.push(Span::styled(name, Style::new().fg(t.fg)));
     }
     spans
@@ -228,7 +235,15 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Span::styled("no sampled experts yet...", Style::new().fg(t.dim)),
             Span::styled("  \u{00b7}  ", Style::new().fg(t.dim)),
         ]));
-        lines.push(caption_line(t, 0, 0, rows, inner_w, glyphs.glyph(0, true), legend_strip));
+        lines.push(caption_line(
+            t,
+            0,
+            0,
+            rows,
+            inner_w,
+            glyphs.glyph(0, true),
+            legend_strip,
+        ));
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
         return;
     };
@@ -288,7 +303,11 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // v12: self-explaining caption — stride-coverage count, live grid
     // dims, hot rule and shade encoding. Narrow maps fold the tier legend
     // into the caption; wide maps show it as the inline strip.
-    let shown = if n == 0 || cells == 0 { 0 } else { n.min(cells) };
+    let shown = if n == 0 || cells == 0 {
+        0
+    } else {
+        n.min(cells)
+    };
     lines.push(caption_line(
         t,
         shown,

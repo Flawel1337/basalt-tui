@@ -187,15 +187,16 @@ fn hardware_row(
             // to the recent-window max; no `max NNN` label — the value
             // column already carries the current value.
             let ramp = widgets::history_graph(sp, SPARK_W).0;
-            spans.push(Span::styled(
-                format!(" {ramp}"),
-                Style::new().fg(t.spark),
-            ));
+            spans.push(Span::styled(format!(" {ramp}"), Style::new().fg(t.spark)));
         }
     }
     // Pad to the fixed value-column start so values never shift.
     let used = LABEL_W + METER_W + if spark_wide { 1 + SPARK_W } else { 0 };
-    let target = if wide { VALUE_COL_WIDE } else { VALUE_COL_NARROW };
+    let target = if wide {
+        VALUE_COL_WIDE
+    } else {
+        VALUE_COL_NARROW
+    };
     if used < target {
         spans.push(Span::raw(" ".repeat(target - used)));
     }
@@ -301,13 +302,22 @@ mod tests {
         assert!(text.contains("RAM"), "missing RAM row label: {text:?}");
         // Discrete cube meters (filled vs unfilled squares).
         assert!(text.contains('\u{25b0}'), "missing filled cubes: {text:?}");
-        assert!(text.contains('\u{25b1}'), "missing unfilled cubes: {text:?}");
+        assert!(
+            text.contains('\u{25b1}'),
+            "missing unfilled cubes: {text:?}"
+        );
         // v7 tight unit formatting: percent / temp / power / memory.
         assert!(text.contains("2%"), "missing util percent: {text:?}");
         assert!(text.contains("44\u{b0}C"), "missing tight temp: {text:?}");
         assert!(text.contains("35 / 360W"), "missing tight power: {text:?}");
-        assert!(text.contains("14.8 / 15.9GiB"), "missing VRAM pair: {text:?}");
-        assert!(text.contains("34.4 / 62.7GiB"), "missing RAM pair: {text:?}");
+        assert!(
+            text.contains("14.8 / 15.9GiB"),
+            "missing VRAM pair: {text:?}"
+        );
+        assert!(
+            text.contains("34.4 / 62.7GiB"),
+            "missing RAM pair: {text:?}"
+        );
         // No spaced-unit leftovers.
         assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
         assert!(!text.contains(" W\u{a0}"), "spaced power leaked: {text:?}");
@@ -319,16 +329,31 @@ mod tests {
         let (text, _) = render_panel(&app, 80, 20);
         // v7: history lives inline next to each gauge — the separate
         // Title-case history section and its `max NNN` labels are gone.
-        assert!(!text.contains("GPU util"), "history section leaked: {text:?}");
+        assert!(
+            !text.contains("GPU util"),
+            "history section leaked: {text:?}"
+        );
         assert!(!text.contains("max "), "max label leaked: {text:?}");
         let lines: Vec<&str> = text.lines().collect();
         let is_blank = |l: &str| l.trim().trim_matches('\u{2502}').trim().is_empty();
         // Gauge rows stack directly — no blank-row spacing between them.
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).expect(needle);
-        assert!(!is_blank(lines[at("GPU0") + 1]), "blank spacing leaked: {text:?}");
-        assert!(lines[at("GPU0") + 1].contains("VRAM"), "VRAM row missing: {text:?}");
-        assert!(!is_blank(lines[at("VRAM") + 1]), "blank spacing leaked: {text:?}");
-        assert!(lines[at("VRAM") + 1].contains("CPU"), "CPU row missing: {text:?}");
+        assert!(
+            !is_blank(lines[at("GPU0") + 1]),
+            "blank spacing leaked: {text:?}"
+        );
+        assert!(
+            lines[at("GPU0") + 1].contains("VRAM"),
+            "VRAM row missing: {text:?}"
+        );
+        assert!(
+            !is_blank(lines[at("VRAM") + 1]),
+            "blank spacing leaked: {text:?}"
+        );
+        assert!(
+            lines[at("VRAM") + 1].contains("CPU"),
+            "CPU row missing: {text:?}"
+        );
     }
 
     #[test]
@@ -357,8 +382,15 @@ mod tests {
                     let is_gauge = |c: char| {
                         matches!(
                             c,
-                            '\u{25b0}' | '\u{25b1}' | '\u{2581}' | '\u{2582}' | '\u{2583}'
-                                | '\u{2584}' | '\u{2585}' | '\u{2586}' | '\u{2587}'
+                            '\u{25b0}'
+                                | '\u{25b1}'
+                                | '\u{2581}'
+                                | '\u{2582}'
+                                | '\u{2583}'
+                                | '\u{2584}'
+                                | '\u{2585}'
+                                | '\u{2586}'
+                                | '\u{2587}'
                                 | '\u{2588}'
                         )
                     };
@@ -375,15 +407,22 @@ mod tests {
             }
             // Sparkline presence per mode: wide renders inline ramps,
             // narrow drops them.
-            let has_ramp = text.contains('\u{2581}') || text.contains('\u{2584}') || text.contains('\u{2588}');
+            let has_ramp =
+                text.contains('\u{2581}') || text.contains('\u{2584}') || text.contains('\u{2588}');
             assert_eq!(
                 has_ramp, wide,
                 "spark mode mismatch at {width} cols: {text:?}"
             );
             // Worst-case value strings render fully at every width.
             assert!(text.contains("2%"), "percent value lost at {width} cols");
-            assert!(text.contains("44\u{b0}C"), "temp value lost at {width} cols");
-            assert!(text.contains("35 / 360W"), "power value lost at {width} cols");
+            assert!(
+                text.contains("44\u{b0}C"),
+                "temp value lost at {width} cols"
+            );
+            assert!(
+                text.contains("35 / 360W"),
+                "power value lost at {width} cols"
+            );
         }
     }
 
@@ -398,7 +437,10 @@ mod tests {
         assert!(text.contains("RAM"), "tight: RAM row lost: {text:?}");
         // Height 5 -> inner 3: only the first gauges survive, no panic.
         let (text2, _) = render_panel(&app, 80, 5);
-        assert!(text2.contains("GPU0"), "very tight: GPU row lost: {text2:?}");
+        assert!(
+            text2.contains("GPU0"),
+            "very tight: GPU row lost: {text2:?}"
+        );
         // Extreme: height 2 -> inner 0 renders without panicking.
         let (text3, _) = render_panel(&app, 80, 2);
         assert!(!text3.is_empty(), "extreme tight produced nothing");
@@ -446,7 +488,10 @@ mod tests {
             }),
         );
         let (text2, _) = render_panel(&app2, 80, 14);
-        assert!(!text2.contains("PCIe"), "PCIe row shown without data: {text2:?}");
+        assert!(
+            !text2.contains("PCIe"),
+            "PCIe row shown without data: {text2:?}"
+        );
     }
 
     #[test]

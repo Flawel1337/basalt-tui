@@ -366,10 +366,18 @@ impl App {
         };
         inst.conn = ConnState::Live;
         inst.detail = None;
-        if let Some(m) = v.get("engine").and_then(|e| e.get("model")).and_then(|m| m.as_str()) {
+        if let Some(m) = v
+            .get("engine")
+            .and_then(|e| e.get("model"))
+            .and_then(|m| m.as_str())
+        {
             inst.model = Some(m.to_string());
         }
-        if let Some(s) = v.get("live").and_then(|l| l.get("state")).and_then(|s| s.as_str()) {
+        if let Some(s) = v
+            .get("live")
+            .and_then(|l| l.get("state"))
+            .and_then(|s| s.as_str())
+        {
             inst.live_state = Some(s.to_string());
         }
         inst.decode_tps = extract_decode(v);
@@ -390,10 +398,7 @@ impl App {
         inst.requests = extract_requests(v);
         inst.experts_map = v.get("experts_map").map(|m| ExpertsMap {
             total: m.get("total").and_then(|x| x.as_u64()).unwrap_or(0),
-            window_s: m
-                .get("window_s")
-                .and_then(|x| x.as_f64())
-                .unwrap_or(0.0),
+            window_s: m.get("window_s").and_then(|x| x.as_f64()).unwrap_or(0.0),
             tier: m
                 .get("tier")
                 .and_then(|x| x.as_array())
@@ -410,20 +415,12 @@ impl App {
             routed: m
                 .get("routed")
                 .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .map(|x| x.as_f64().unwrap_or(0.0))
-                        .collect()
-                })
+                .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
                 .unwrap_or_default(),
             recent: m
                 .get("recent")
                 .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .map(|x| x.as_f64().unwrap_or(0.0))
-                        .collect()
-                })
+                .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect())
                 .unwrap_or_default(),
         });
         inst.totals = v.get("totals").map(|t| TotalsInfo {
@@ -553,7 +550,10 @@ impl App {
                 q.is_empty()
                     || r.id.to_lowercase().contains(&q)
                     || r.path.to_lowercase().contains(&q)
-                    || r.slot.map(|s| format!("s{s}")).unwrap_or_default().contains(&q)
+                    || r.slot
+                        .map(|s| format!("s{s}"))
+                        .unwrap_or_default()
+                        .contains(&q)
             })
             .collect()
     }
@@ -638,7 +638,10 @@ fn extract_prefill(v: &Value) -> Option<f64> {
     }
     let r = v.get("requests")?.as_array()?.first()?;
     let prompt = r.get("prompt_tokens").and_then(|x| x.as_f64())?;
-    let ms = r.get("prompt_ms").and_then(|x| x.as_f64()).filter(|x| *x > 0.0)?;
+    let ms = r
+        .get("prompt_ms")
+        .and_then(|x| x.as_f64())
+        .filter(|x| *x > 0.0)?;
     Some(prompt / (ms / 1000.0))
 }
 

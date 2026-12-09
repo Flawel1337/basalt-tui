@@ -31,9 +31,7 @@ fn parse_args() -> Result<Args> {
     while let Some(a) = argv.next() {
         match a.as_str() {
             "--url" => args.url = Some(argv.next().context("--url needs a value")?),
-            "--key-file" => {
-                args.key_file = Some(argv.next().context("--key-file needs a value")?)
-            }
+            "--key-file" => args.key_file = Some(argv.next().context("--key-file needs a value")?),
             "--interval" => {
                 let v = argv.next().context("--interval needs a value")?;
                 args.interval = Some(
@@ -173,11 +171,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    rt.block_on(run(
-        instances,
-        args.interval.unwrap_or(1.0),
-        cfg.map_glyphs,
-    ))
+    rt.block_on(run(instances, args.interval.unwrap_or(1.0), cfg.map_glyphs))
         .unwrap_or_else(|e| {
             // Best effort: terminal may still be in raw mode.
             let _ = terminal::disable_raw_mode();
@@ -216,12 +210,7 @@ async fn run(
 
     // Spawn pollers + refresh channels.
     let mut refresh_txs = Vec::new();
-    for (idx, (inst, auth)) in app
-        .instances
-        .iter()
-        .zip(auths.iter())
-        .enumerate()
-    {
+    for (idx, (inst, auth)) in app.instances.iter().zip(auths.iter()).enumerate() {
         let (rtx, rrx) = tokio::sync::mpsc::unbounded_channel();
         refresh_txs.push(rtx);
         spawn_poller(
@@ -290,7 +279,7 @@ async fn run(
                     match key.code {
                         KeyCode::Char('q') => break Ok(()),
                         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            break Ok(())
+                            break Ok(());
                         }
                         KeyCode::Tab => {
                             app.cycle_instance(1);
@@ -414,16 +403,21 @@ fn spawn_action_typed(
         let res = match what {
             ActionKind::Load => client.load().await.map(|_| "Loaded".to_string()),
             ActionKind::Unload => client.unload().await.map(|_| "Unloaded".to_string()),
-            ActionKind::Clear => {
-                client.clear_monitor().await.map(|_| "Cache evicted".to_string())
-            }
+            ActionKind::Clear => client
+                .clear_monitor()
+                .await
+                .map(|_| "Cache evicted".to_string()),
         };
         match res {
             Ok(msg) => {
                 let _ = tx.send(PollMsg::ActionDone(idx, msg, true));
             }
             Err(e) => {
-                let _ = tx.send(PollMsg::ActionDone(idx, format!("Action failed: {e}"), false));
+                let _ = tx.send(PollMsg::ActionDone(
+                    idx,
+                    format!("Action failed: {e}"),
+                    false,
+                ));
             }
         }
     });

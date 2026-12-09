@@ -92,8 +92,8 @@ pub fn load(path: &Path) -> Result<Config> {
     }
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading config {}", path.display()))?;
-    let cfg: Config = toml::from_str(&text)
-        .with_context(|| format!("parsing config {}", path.display()))?;
+    let cfg: Config =
+        toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))?;
     if cfg.instances.is_empty() {
         anyhow::bail!("config {} has no instances", path.display());
     }
@@ -123,10 +123,8 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.map_glyphs, crate::ui::widgets::MapGlyphs::Blocks);
         // Missing key defaults to hex.
-        let cfg: Config = toml::from_str(
-            "[[instances]]\nname = \"a\"\nurl = \"http://a\"",
-        )
-        .unwrap();
+        let cfg: Config =
+            toml::from_str("[[instances]]\nname = \"a\"\nurl = \"http://a\"").unwrap();
         assert_eq!(cfg.map_glyphs, crate::ui::widgets::MapGlyphs::Hex);
     }
 
@@ -159,10 +157,15 @@ mod tests {
 
         unsafe { std::env::set_var("BASALT_TUI_TEST_VAR", "envsecret") };
         assert_eq!(
-            resolve_key(Some("env:BASALT_TUI_TEST_VAR")).unwrap().as_deref(),
+            resolve_key(Some("env:BASALT_TUI_TEST_VAR"))
+                .unwrap()
+                .as_deref(),
             Some("envsecret")
         );
-        assert_eq!(resolve_key(Some("env:BASALT_TUI_MISSING_VAR")).unwrap(), None);
+        assert_eq!(
+            resolve_key(Some("env:BASALT_TUI_MISSING_VAR")).unwrap(),
+            None
+        );
 
         assert_eq!(
             resolve_key(Some("literal-secret")).unwrap().as_deref(),

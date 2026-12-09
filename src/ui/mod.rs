@@ -82,7 +82,11 @@ pub fn draw(app: &App, f: &mut Frame) {
     // max 8 rows); the vertical-fill growth below raises it towards the
     // cap on tall terminals. The inline legend strip (shown when the
     // inner width is >= 60) adds one row to the map zone.
-    let legend_rows = if root.width >= experts_map::LEGEND_MIN_INNER + 2 { 1 } else { 0 };
+    let legend_rows = if root.width >= experts_map::LEGEND_MIN_INNER + 2 {
+        1
+    } else {
+        0
+    };
     let mut map_grid = 3usize;
     let mut logs_h = logs_h;
     // v6: the EXPERTS MAP keeps its width-based grid rows at normal
@@ -174,13 +178,11 @@ pub fn draw(app: &App, f: &mut Frame) {
 /// Row 2: SLOTS | HARDWARE side by side (>=100 cols) or stacked (<100).
 fn render_slots_hardware(app: &App, area: Rect, f: &mut Frame, t: &Theme, term_height: u16) {
     if area.width >= 100 {
-        let cols =
-            Layout::horizontal([Constraint::Min(0), Constraint::Min(0)]).split(area);
+        let cols = Layout::horizontal([Constraint::Min(0), Constraint::Min(0)]).split(area);
         slots::render(app, cols[0], f, t);
         hardware::render(app, cols[1], f, t, term_height);
     } else {
-        let rows =
-            Layout::vertical([Constraint::Min(0), Constraint::Min(0)]).split(area);
+        let rows = Layout::vertical([Constraint::Min(0), Constraint::Min(0)]).split(area);
         slots::render(app, rows[0], f, t);
         hardware::render(app, rows[1], f, t, term_height);
     }
@@ -199,10 +201,17 @@ fn header(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let mut spans = vec![
         Span::styled(
             " Basalt ",
-            Style::new().fg(t.bg).bg(t.accent).add_modifier(Modifier::BOLD),
+            Style::new()
+                .fg(t.bg)
+                .bg(t.accent)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!(" — {} — {} ", inst.name, inst.model.as_deref().unwrap_or("...")),
+            format!(
+                " — {} — {} ",
+                inst.name,
+                inst.model.as_deref().unwrap_or("...")
+            ),
             Style::new().fg(t.fg),
         ),
         Span::styled(
@@ -289,7 +298,10 @@ fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         if i > 0 {
             spans.push(Span::styled(" \u{00b7} ", Style::new().fg(t.dim)));
         }
-        spans.push(Span::styled(*k, Style::new().fg(t.accent).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(
+            *k,
+            Style::new().fg(t.accent).add_modifier(Modifier::BOLD),
+        ));
         spans.push(Span::styled(format!(" {v}"), Style::new().fg(t.dim)));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -310,10 +322,7 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // dashboard glyphs cannot bleed through the overlay; the fill block and
     // the panel's own bg style then paint the solid theme interior.
     f.render_widget(Clear, popup);
-    f.render_widget(
-        Block::default().style(Style::new().bg(t.bg)),
-        popup,
-    );
+    f.render_widget(Block::default().style(Style::new().bg(t.bg)), popup);
     let keys = [
         ("Tab / S-Tab", "switch instance"),
         ("l", "toggle the logs panel"),
@@ -330,7 +339,10 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     ];
     let mut lines: Vec<Line> = vec![Line::from(Span::styled(
         " basalt-tui keys ",
-        Style::new().fg(t.bg).bg(t.accent).add_modifier(Modifier::BOLD),
+        Style::new()
+            .fg(t.bg)
+            .bg(t.accent)
+            .add_modifier(Modifier::BOLD),
     ))];
     for (k, v) in keys {
         lines.push(Line::from(vec![
@@ -343,27 +355,22 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        format!(
-            " instances: {} · theme: {}",
-            app.instances.len(),
-            t.name
-        ),
+        format!(" instances: {} · theme: {}", app.instances.len(), t.name),
         Style::new().fg(t.dim),
     )));
     f.render_widget(
-        widgets::panel(
-            "Help",
-            Style::new().fg(t.accent),
-            Style::new().fg(t.accent),
-        )
-        // v14.2: carry the bg on the panel itself so the interior stays
-        // solid t.bg regardless of block-render ordering (Block::render
-        // patches self.style over the whole area).
-        .style(Style::new().bg(t.bg))
-        .title_alignment(ratatui::layout::Alignment::Center),
+        widgets::panel("Help", Style::new().fg(t.accent), Style::new().fg(t.accent))
+            // v14.2: carry the bg on the panel itself so the interior stays
+            // solid t.bg regardless of block-render ordering (Block::render
+            // patches self.style over the whole area).
+            .style(Style::new().bg(t.bg))
+            .title_alignment(ratatui::layout::Alignment::Center),
         popup,
     );
-    f.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), inner(popup));
+    f.render_widget(
+        Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),
+        inner(popup),
+    );
 }
 
 /// Compact fallback (<80 cols): dense single column, no panels.
@@ -379,7 +386,10 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         Line::from(vec![
             Span::styled(
                 format!(" {} ", inst.name),
-                Style::new().fg(t.bg).bg(t.accent).add_modifier(Modifier::BOLD),
+                Style::new()
+                    .fg(t.bg)
+                    .bg(t.accent)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(" {} [{}] ", inst.model.as_deref().unwrap_or("..."), badge),

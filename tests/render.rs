@@ -7,8 +7,7 @@
 //! fail `cargo test` instead of panicking in the field.
 
 use basalt_tui::state::{
-    App, ConnState, ExpertsInfo, ExpertsMap, GpuInfo, Instance, LogFilter, RequestInfo,
-    TotalsInfo,
+    App, ConnState, ExpertsInfo, ExpertsMap, GpuInfo, Instance, LogFilter, RequestInfo, TotalsInfo,
 };
 use basalt_tui::ui;
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -53,9 +52,7 @@ fn populated_app() -> App {
         window_s: 5.0,
         tier: (0..n).map(|i| (i % 4) as i64).collect(),
         routed: (0..n).map(|i| (i % 17) as f64).collect(),
-        recent: (0..n)
-            .map(|i| if i % 5 == 0 { 0.5 } else { 3.0 })
-            .collect(),
+        recent: (0..n).map(|i| if i % 5 == 0 { 0.5 } else { 3.0 }).collect(),
     });
     inst.gpus = vec![
         GpuInfo {
@@ -162,13 +159,29 @@ fn dashboard_without_logs_panel() {
     let buf = render(&app, 120, 32);
     let text = buf_text(&buf);
     for expected in [
-        "DECODE", "PREFILL", "EXPERTS", "GPU", "SLOTS", "HARDWARE",
-        "EXPERTS MAP", "RECENT REQUESTS", "250.5 tok/s", "1,800 tok/s",
-        "VRAM", "PCIe", "CPU", "RAM", "req-aaa", "42 req",
+        "DECODE",
+        "PREFILL",
+        "EXPERTS",
+        "GPU",
+        "SLOTS",
+        "HARDWARE",
+        "EXPERTS MAP",
+        "RECENT REQUESTS",
+        "250.5 tok/s",
+        "1,800 tok/s",
+        "VRAM",
+        "PCIe",
+        "CPU",
+        "RAM",
+        "req-aaa",
+        "42 req",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in dashboard");
     }
-    assert!(!text.contains("LOGS —"), "LOGS panel title leaked while closed");
+    assert!(
+        !text.contains("LOGS —"),
+        "LOGS panel title leaked while closed"
+    );
     assert!(
         !text.contains("model loaded"),
         "log content leaked while panel closed"
@@ -219,7 +232,10 @@ fn dashboard_with_filter() {
     app.filter = "chat".into();
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("chat_"), "filter prompt row missing");
-    assert!(text.contains("RECENT REQUESTS — 1 shown"), "filtered count wrong");
+    assert!(
+        text.contains("RECENT REQUESTS — 1 shown"),
+        "filtered count wrong"
+    );
     assert!(text.contains("req-aaa"), "matching request row missing");
     assert!(!text.contains("req-bbb"), "non-matching request row leaked");
 }
@@ -246,12 +262,12 @@ fn dashboard_without_filter() {
 fn dashboard_empty_data() {
     let app = empty_app();
     let text = buf_text(&render(&app, 120, 32));
-    assert!(
-        !text.trim().is_empty(),
-        "empty dashboard drew nothing"
-    );
+    assert!(!text.trim().is_empty(), "empty dashboard drew nothing");
     for expected in ["empty", "DECODE", "PREFILL", "RECENT REQUESTS — 0 shown"] {
-        assert!(text.contains(expected), "missing {expected:?} for empty data");
+        assert!(
+            text.contains(expected),
+            "missing {expected:?} for empty data"
+        );
     }
     assert!(
         text.contains("Waiting for /slots data..."),
@@ -294,7 +310,10 @@ fn dashboard_mid_width_stacks_slots_hardware() {
         text.contains("HARDWARE"),
         "HARDWARE panel missing at 90 cols"
     );
-    assert!(text.contains("RECENT REQUESTS"), "requests missing at 90 cols");
+    assert!(
+        text.contains("RECENT REQUESTS"),
+        "requests missing at 90 cols"
+    );
 }
 
 /// Narrow (<80 cols): compact single-column fallback.
@@ -303,14 +322,8 @@ fn dashboard_narrow_compact_fallback() {
     for app in [empty_app(), populated_app()] {
         let app = app;
         let text = buf_text(&render(&app, 60, 16));
-        assert!(
-            !text.trim().is_empty(),
-            "compact fallback drew nothing"
-        );
-        assert!(
-            text.contains("q/^C quit"),
-            "compact keymap hint missing"
-        );
+        assert!(!text.trim().is_empty(), "compact fallback drew nothing");
+        assert!(text.contains("q/^C quit"), "compact keymap hint missing");
     }
     // Populated compact shows the hero metrics in single column.
     let app = populated_app();
@@ -335,13 +348,19 @@ fn dashboard_multi_instance_and_help() {
     );
     app.cycle_instance(1);
     let text = buf_text(&render(&app, 120, 32));
-    assert!(text.contains("desktop") && text.contains("laptop"), "instance dots missing");
+    assert!(
+        text.contains("desktop") && text.contains("laptop"),
+        "instance dots missing"
+    );
     assert!(text.contains("laptop"), "active instance name missing");
 
     app.help = true;
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("basalt-tui keys"), "help overlay missing");
-    assert!(text.contains("toggle the logs panel"), "help keymap outdated");
+    assert!(
+        text.contains("toggle the logs panel"),
+        "help keymap outdated"
+    );
 }
 
 /// v14.2: the help popup interior must carry an explicit solid background
@@ -436,9 +455,17 @@ fn experts_map_grid_and_stride_caption() {
         text.contains("hot (<1s, top decile)"),
         "caption hot info missing"
     );
-    assert!(text.contains("shades = routed"), "caption shades info missing");
+    assert!(
+        text.contains("shades = routed"),
+        "caption shades info missing"
+    );
     // Inline legend strip: dot markers per tier (v13).
-    for expected in ["\u{2022} vram", "\u{2022} peer", "\u{2022} ram", "\u{2022} ssd"] {
+    for expected in [
+        "\u{2022} vram",
+        "\u{2022} peer",
+        "\u{2022} ram",
+        "\u{2022} ssd",
+    ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
     // The grid itself drew hex glyphs far beyond the caption's marker.
@@ -465,10 +492,7 @@ fn experts_map_rows_adapt_to_height() {
     // Rendered through the full dashboard at a height that fits the map
     // zone shows the adaptive grid + caption.
     let text = buf_text(&render(&experts_fixture(10240, 10240), 120, 30));
-    assert!(
-        text.contains("experts sampled"),
-        "adaptive caption missing"
-    );
+    assert!(text.contains("experts sampled"), "adaptive caption missing");
 }
 
 /// v11: empty experts_map degrades to caption-only without panicking.
@@ -496,11 +520,23 @@ fn hero_gpu_tile_tight_units() {
     let text = buf_text(&render(&populated_app(), 120, 32));
     // GPU compact tile: percent/temp/power via the shared formatters
     // (hardware GPU0 grammar: percent first, no `util` label).
-    assert!(text.contains("64\u{b0}C"), "hero tight temp missing: {text:?}");
-    assert!(text.contains("320 / 400W"), "hero tight power missing: {text:?}");
-    assert!(text.contains("GPU0 87%"), "hero tight util missing: {text:?}");
+    assert!(
+        text.contains("64\u{b0}C"),
+        "hero tight temp missing: {text:?}"
+    );
+    assert!(
+        text.contains("320 / 400W"),
+        "hero tight power missing: {text:?}"
+    );
+    assert!(
+        text.contains("GPU0 87%"),
+        "hero tight util missing: {text:?}"
+    );
     // No spaced-unit leftovers on the hero tile.
-    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked to hero: {text:?}");
+    assert!(
+        !text.contains(" \u{b0}C"),
+        "spaced temp leaked to hero: {text:?}"
+    );
 }
 
 /// v3: DECODE/PREFILL + GPU-util hero tiles render fine-grained history
@@ -543,7 +579,10 @@ fn hardware_panel_renders_merged_rows_v7() {
     // hero tiles keep their own scale labels).
     assert!(!text.contains("GPU util"), "history section leaked: v7");
     // Gauges use the filled-vs-unfilled cube pattern.
-    assert!(text.contains('\u{25b0}') && text.contains('\u{25b1}'), "cube meters missing");
+    assert!(
+        text.contains('\u{25b0}') && text.contains('\u{25b1}'),
+        "cube meters missing"
+    );
     // Tight units on the merged-row values.
     assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
     assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
@@ -563,7 +602,11 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
     for width in [90u16, 120, 140] {
         let buf = render(&app, width, 40);
         // buf_text is flat: chunk it back into dashboard rows of `width`.
-        for row in buf_text(&buf).chars().collect::<Vec<_>>().chunks(width as usize) {
+        for row in buf_text(&buf)
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(width as usize)
+        {
             let line: String = row.iter().collect();
             assert!(
                 line.chars().count() <= width as usize,
@@ -571,13 +614,25 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
             );
         }
         let text = buf_text(&buf);
-        assert!(text.contains("HARDWARE"), "hardware panel missing at {width} cols");
+        assert!(
+            text.contains("HARDWARE"),
+            "hardware panel missing at {width} cols"
+        );
         // Cube meters + values render at every width.
-        assert!(text.contains('\u{25b0}'), "cube meters missing at {width} cols");
+        assert!(
+            text.contains('\u{25b0}'),
+            "cube meters missing at {width} cols"
+        );
         // Worst-case value strings render fully at every width (tight units).
         assert!(text.contains("87%"), "util percent lost at {width} cols");
-        assert!(text.contains("64\u{b0}C"), "temp value lost at {width} cols");
-        assert!(text.contains("320 / 400W"), "power value lost at {width} cols");
+        assert!(
+            text.contains("64\u{b0}C"),
+            "temp value lost at {width} cols"
+        );
+        assert!(
+            text.contains("320 / 400W"),
+            "power value lost at {width} cols"
+        );
         // v7: merged rows stack without blank spacing at every width.
         assert!(text.contains("VRAM"), "VRAM row lost at {width} cols");
     }
@@ -586,12 +641,11 @@ fn hardware_fixed_value_columns_no_overflow_dashboard() {
 /// v7: render only the HARDWARE panel (full-area) into a TestBackend.
 fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
     let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
-    term
-        .draw(|f| {
-            let area = ratatui::layout::Rect::new(0, 0, width, height);
-            ui::hardware::render(app, area, f, &ui::theme::theme(0), height);
-        })
-        .expect("draw");
+    term.draw(|f| {
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        ui::hardware::render(app, area, f, &ui::theme::theme(0), height);
+    })
+    .expect("draw");
     term.backend().buffer().clone()
 }
 
@@ -602,8 +656,16 @@ fn value_column_start(line: &str) -> usize {
     let is_gauge = |c: char| {
         matches!(
             c,
-            '\u{25b0}' | '\u{25b1}' | '\u{2581}' | '\u{2582}' | '\u{2583}' | '\u{2584}'
-                | '\u{2585}' | '\u{2586}' | '\u{2587}' | '\u{2588}'
+            '\u{25b0}'
+                | '\u{25b1}'
+                | '\u{2581}'
+                | '\u{2582}'
+                | '\u{2583}'
+                | '\u{2584}'
+                | '\u{2585}'
+                | '\u{2586}'
+                | '\u{2587}'
+                | '\u{2588}'
         )
     };
     let cols: Vec<char> = line.chars().collect();
@@ -623,8 +685,14 @@ fn has_ramp(line: &str) -> bool {
     let ramp = |c: char| {
         matches!(
             c,
-            '\u{2581}' | '\u{2582}' | '\u{2583}' | '\u{2584}' | '\u{2585}' | '\u{2586}'
-                | '\u{2587}' | '\u{2588}'
+            '\u{2581}'
+                | '\u{2582}'
+                | '\u{2583}'
+                | '\u{2584}'
+                | '\u{2585}'
+                | '\u{2586}'
+                | '\u{2587}'
+                | '\u{2588}'
         )
     };
     let mut run = 0;
@@ -661,10 +729,7 @@ fn zone_heights(buf: &Buffer, width: u16) -> (usize, usize) {
 fn hardware_zone_shrinks_and_filler_keeps_priority() {
     let buf = render(&twelve_requests_app(), 120, 34);
     let (hw_rows, req_rows) = zone_heights(&buf, 120);
-    assert!(
-        hw_rows <= 8,
-        "hardware zone ~8 rows, got {hw_rows}"
-    );
+    assert!(hw_rows <= 8, "hardware zone ~8 rows, got {hw_rows}");
     assert!(
         req_rows >= 8,
         "requests filler keeps >=8 rows, got {req_rows}"
@@ -698,7 +763,10 @@ fn hardware_merged_rows_fixed_value_column() {
     let text = buf_text(&buf);
     assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
     assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
-    assert!(text.contains("58.6 / 78.1KiB"), "tight mem pair missing: {text:?}");
+    assert!(
+        text.contains("58.6 / 78.1KiB"),
+        "tight mem pair missing: {text:?}"
+    );
     assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
     assert!(!text.contains(" W\n"), "spaced power leaked: {text:?}");
 }
@@ -738,14 +806,22 @@ fn experts_map_blocks_glyph_mode() {
     app.map_glyphs = basalt_tui::ui::widgets::MapGlyphs::Blocks;
     let text = buf_text(&render(&app, 120, 32));
     // Inline legend strip: dot markers per tier (v13).
-    for expected in ["\u{2022} vram", "\u{2022} peer", "\u{2022} ram", "\u{2022} ssd"] {
+    for expected in [
+        "\u{2022} vram",
+        "\u{2022} peer",
+        "\u{2022} ram",
+        "\u{2022} ssd",
+    ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
     // Grid drew tier blocks (peer/ram/ssd symbols) beyond the strip marks.
     let tier_blocks = text.matches('\u{2593}').count()
         + text.matches('\u{2592}').count()
         + text.matches('\u{2591}').count();
-    assert!(tier_blocks > 20, "blocks grid did not render ({tier_blocks} marks)");
+    assert!(
+        tier_blocks > 20,
+        "blocks grid did not render ({tier_blocks} marks)"
+    );
     // Hex glyphs absent in blocks mode.
     assert!(
         !text.contains('\u{2b22}') && !text.contains('\u{2b21}'),
@@ -758,8 +834,6 @@ fn widgets_hex_default() -> basalt_tui::ui::widgets::MapGlyphs {
     basalt_tui::ui::widgets::MapGlyphs::default()
 }
 
-
-
 /// v8: RECENT REQUESTS width tiers — columns append rightward per width and
 /// the numeric block stays left-aligned at a FIXED inner column (48 with
 /// SLOT/ENDPOINT shown, 26 without).
@@ -769,7 +843,11 @@ fn requests_table_width_tiers() {
     for (cols, expect, absent) in [
         (140usize, &["PROMPT", "CACHE", "TTFT", "HIT%"][..], &[][..]),
         (120, &["PROMPT", "CACHE", "TTFT"][..], &["HIT%"][..]),
-        (100, &["OUT", "TOK/S", "DUR"][..], &["PROMPT", "CACHE", "TTFT", "HIT%"][..]),
+        (
+            100,
+            &["OUT", "TOK/S", "DUR"][..],
+            &["PROMPT", "CACHE", "TTFT", "HIT%"][..],
+        ),
         (80, &["OUT", "TOK/S"][..], &["SLOT", "ENDPOINT", "DUR"][..]),
     ] {
         let buf = render(&app, cols as u16, 34);
@@ -779,10 +857,16 @@ fn requests_table_width_tiers() {
             .find(|l| l.contains("TIME"))
             .unwrap_or_else(|| panic!("{cols} cols: header row missing"));
         for col in expect {
-            assert!(header.contains(col), "{cols} cols missing {col}: {header:?}");
+            assert!(
+                header.contains(col),
+                "{cols} cols missing {col}: {header:?}"
+            );
         }
         for col in absent {
-            assert!(!header.contains(col), "{cols} cols must not show {col}: {header:?}");
+            assert!(
+                !header.contains(col),
+                "{cols} cols must not show {col}: {header:?}"
+            );
         }
         let row = lines
             .iter()
@@ -795,13 +879,25 @@ fn requests_table_width_tiers() {
         );
         // Tier-specific data values render in the row (not just headers):
         // OUT/TOK/S at every tier, DUR from 100, K-notation + hit% at 140.
-        assert!(row.contains("100"), "{cols} cols: OUT value missing: {row:?}");
-        assert!(row.contains("200.0"), "{cols} cols: TOK/S value missing: {row:?}");
+        assert!(
+            row.contains("100"),
+            "{cols} cols: OUT value missing: {row:?}"
+        );
+        assert!(
+            row.contains("200.0"),
+            "{cols} cols: TOK/S value missing: {row:?}"
+        );
         if cols >= 100 {
-            assert!(row.contains("3.5 s"), "{cols} cols: DUR value missing: {row:?}");
+            assert!(
+                row.contains("3.5 s"),
+                "{cols} cols: DUR value missing: {row:?}"
+            );
         }
         if cols >= 140 {
-            assert!(row.contains("117.9K"), "140 cols: K-notation missing: {row:?}");
+            assert!(
+                row.contains("117.9K"),
+                "140 cols: K-notation missing: {row:?}"
+            );
             assert!(row.contains("89%"), "140 cols: hit% missing: {row:?}");
         }
     }
@@ -819,7 +915,10 @@ fn endpoint_truncates_with_ellipsis() {
         .iter()
         .find(|l| l.contains("req-00"))
         .expect("req-00 row missing");
-    assert!(row.contains('\u{2026}'), "endpoint ellipsis missing: {row:?}");
+    assert!(
+        row.contains('\u{2026}'),
+        "endpoint ellipsis missing: {row:?}"
+    );
 }
 
 /// v8: true when the row's numeric block starts at inner column `col`
@@ -1088,21 +1187,49 @@ fn slots_fluid_meter_and_reservation() {
     let wide_row = &wide_lines[meter_row_idx(&wide_lines, "0")];
     let mid_row = &mid_lines[meter_row_idx(&mid_lines, "0")];
     // Meter width follows inner − 27 (min 10), surplus goes to the meter.
-    assert_eq!(meter_width(wide_row), Some(98 - 27), "fluid meter at inner 98");
-    assert_eq!(meter_width(mid_row), Some(62 - 27), "fluid meter at inner 62");
+    assert_eq!(
+        meter_width(wide_row),
+        Some(98 - 27),
+        "fluid meter at inner 98"
+    );
+    assert_eq!(
+        meter_width(mid_row),
+        Some(62 - 27),
+        "fluid meter at inner 62"
+    );
     // Right reservation constant: ctx band ends flush right (final content
     // column) and the label sits 16 cols from the right edge, at both widths.
-    assert_eq!(ctx_band_end_from_right(wide_row, 100), Some(0), "band flush right (wide)");
-    assert_eq!(ctx_band_end_from_right(mid_row, 64), Some(0), "band flush right (mid)");
-    assert_eq!(col_of(wide_row, "ctx"), Some(100 - 15), "ctx label fixed offset (wide)");
-    assert_eq!(col_of(mid_row, "ctx"), Some(64 - 15), "ctx label fixed offset (mid)");
+    assert_eq!(
+        ctx_band_end_from_right(wide_row, 100),
+        Some(0),
+        "band flush right (wide)"
+    );
+    assert_eq!(
+        ctx_band_end_from_right(mid_row, 64),
+        Some(0),
+        "band flush right (mid)"
+    );
+    assert_eq!(
+        col_of(wide_row, "ctx"),
+        Some(100 - 15),
+        "ctx label fixed offset (wide)"
+    );
+    assert_eq!(
+        col_of(mid_row, "ctx"),
+        Some(64 - 15),
+        "ctx label fixed offset (mid)"
+    );
     // pct is NOT on row 1; it lives in the stats line as the second item.
     assert!(!wide_row.contains('%'), "pct left row 1");
     let stats = stats_row(&wide_lines, meter_row_idx(&wide_lines, "0")).expect("stats line");
     assert!(stats.contains("draft"), "draft item first");
     assert!(stats.contains("0.0%"), "ctx pct in stats line");
     // Stats line indents to the meter start (content col 11 + border).
-    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent to meter start");
+    assert_eq!(
+        col_of(&stats, "draft"),
+        Some(11 + 1),
+        "stats indent to meter start"
+    );
 }
 
 #[test]
@@ -1137,7 +1264,11 @@ fn slots_fixed_grid_columns() {
     assert_eq!(ctx_start - meter_end - 1, 2, "2-gap after meter");
     // stats line indents to the meter start
     let st = lines.iter().find(|l| l.contains("draft")).unwrap();
-    assert_eq!(col_of(st, "draft"), Some(11 + B), "stats indent to meter start");
+    assert_eq!(
+        col_of(st, "draft"),
+        Some(11 + B),
+        "stats indent to meter start"
+    );
 }
 
 #[test]
@@ -1148,7 +1279,8 @@ fn slots_pct_ctx_gap() {
     let meter_end = col_of(s0, "]").expect("meter close bracket");
     let ctx_start = col_of(s0, "ctx").expect("ctx label present");
     assert_eq!(
-        ctx_start - meter_end - 1, 2,
+        ctx_start - meter_end - 1,
+        2,
         "2-space separator between meter and ctx"
     );
 }
@@ -1167,13 +1299,29 @@ fn slots_narrow_tiers() {
     assert!(s0.contains("idle"), "state survives full tier");
     assert!(!s0.contains('%'), "pct off row 1 in full tier");
     // surviving columns keep constant starts across slots
-    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant in full tier");
-    assert_eq!(col_of(s1, "["), Some(11 + 1), "meter start constant across slots");
-    assert_eq!(meter_width(s0), Some(62 - 27), "fluid meter width at inner 62");
+    assert_eq!(
+        col_of(s0, "["),
+        Some(11 + 1),
+        "meter start constant in full tier"
+    );
+    assert_eq!(
+        col_of(s1, "["),
+        Some(11 + 1),
+        "meter start constant across slots"
+    );
+    assert_eq!(
+        meter_width(s0),
+        Some(62 - 27),
+        "fluid meter width at inner 62"
+    );
     // pct present in the stats line at all tiers
     let stats = stats_row(&lines, idx).expect("stats line in full tier");
     assert!(stats.contains("0.0%"), "pct in stats line (full tier)");
-    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent (full tier)");
+    assert_eq!(
+        col_of(&stats, "draft"),
+        Some(11 + 1),
+        "stats indent (full tier)"
+    );
     // Tier threshold: <37 inner cols drop the ctx reservation; meter =
     // inner − 11 (min 10). At inner 32 the meter is 21 bracketed cols.
     let buf = render_slots(34, &two_slot_fixture()); // inner 32
@@ -1184,12 +1332,24 @@ fn slots_narrow_tiers() {
     assert!(s0.contains("idle"), "state survives narrowest");
     assert!(!s0.contains("ctx"), "ctx drops under 37 inner cols");
     assert!(!s0.contains('%'), "pct off row 1 at narrowest tier");
-    assert_eq!(col_of(s0, "["), Some(11 + 1), "meter start constant at narrowest");
-    assert_eq!(meter_width(s0), Some(32 - 11), "meter = inner − 11 without ctx");
+    assert_eq!(
+        col_of(s0, "["),
+        Some(11 + 1),
+        "meter start constant at narrowest"
+    );
+    assert_eq!(
+        meter_width(s0),
+        Some(32 - 11),
+        "meter = inner − 11 without ctx"
+    );
     // Stats line keeps the pct item even at the narrowest tier.
     let stats = stats_row(&lines, idx).expect("stats line at narrowest tier");
     assert!(stats.contains("0.0%"), "pct in stats line (narrowest tier)");
-    assert_eq!(col_of(&stats, "draft"), Some(11 + 1), "stats indent (narrowest)");
+    assert_eq!(
+        col_of(&stats, "draft"),
+        Some(11 + 1),
+        "stats indent (narrowest)"
+    );
 }
 
 // ======================================================================
@@ -1208,9 +1368,7 @@ fn experts_fixture(n: usize, total: u64) -> App {
         window_s: 5.0,
         tier: (0..n).map(|i| (i % 4) as i64).collect(),
         routed: (0..n).map(|i| i as f64).collect(),
-        recent: (0..n)
-            .map(|i| if i % 5 == 0 { 0.5 } else { 3.0 })
-            .collect(),
+        recent: (0..n).map(|i| if i % 5 == 0 { 0.5 } else { 3.0 }).collect(),
     });
     app
 }
@@ -1482,7 +1640,10 @@ fn experts_map_caption_grid_dims() {
     let panel = render_experts_panel(120, 7, &app);
     let cap = caption_of(&panel, 120);
     assert!(!cap.is_empty(), "caption line missing");
-    assert!(cap.contains("experts sampled"), "caption wording wrong: {cap}");
+    assert!(
+        cap.contains("experts sampled"),
+        "caption wording wrong: {cap}"
+    );
     assert!(cap.contains("grid"), "grid dims missing: {cap}");
     assert!(cap.contains("hot"), "hot legend missing: {cap}");
     // N == rows × inner (stride coverage).
@@ -1503,7 +1664,10 @@ fn experts_map_caption_grid_dims() {
         cap.contains("hot (<1s, top decile)"),
         "hot fragment missing: {cap}"
     );
-    assert!(cap.contains("shades = routed"), "shades fragment missing: {cap}");
+    assert!(
+        cap.contains("shades = routed"),
+        "shades fragment missing: {cap}"
+    );
 }
 
 // ======================================================================
@@ -1575,7 +1739,10 @@ fn experts_map_dot_legend() {
         .collect();
     assert_eq!(dots.len(), 4, "expected 4 legend dots, got {}", dots.len());
     for (dot, hue) in dots.iter().zip(hues.iter()) {
-        assert_eq!(*dot, *hue, "legend dot not the full tier hue: {dot:?} vs {hue:?}");
+        assert_eq!(
+            *dot, *hue,
+            "legend dot not the full tier hue: {dot:?} vs {hue:?}"
+        );
     }
     // Narrow (50 cols, inner 48 < 60): no standalone strip; the legend
     // folds into the caption instead. Height 14 keeps the wrapped
@@ -1587,9 +1754,7 @@ fn experts_map_dot_legend() {
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     assert!(
-        narrow_rows
-            .iter()
-            .any(|l| l.contains("\u{2022} vram")),
+        narrow_rows.iter().any(|l| l.contains("\u{2022} vram")),
         "narrow caption missing the folded dot legend"
     );
 }
@@ -1642,8 +1807,8 @@ fn experts_map_glyph_size_rows() {
 /// v14 task 1: per-channel tint blend — tint = base + (accent - base) * amount.
 #[test]
 fn experts_map_tint_of_blend() {
-    use ratatui::style::Color;
     use basalt_tui::ui::experts_map::tint_of;
+    use ratatui::style::Color;
     // 30% toward accent, per channel rounded.
     let tint = tint_of(Color::Rgb(0, 0, 0), Color::Rgb(100, 200, 50), 0.30);
     assert_eq!(tint, Color::Rgb(30, 60, 15));

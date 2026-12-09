@@ -18,8 +18,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // the remaining space in both states, so the panel rect never depends on
     // which layout branch was taken.
     let panel_area = if app.filtering {
-        let chunks =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area);
+        let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area);
         f.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled("/ ", Style::new().fg(t.accent)),
@@ -49,15 +48,14 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let (headers, widths): (Vec<&str>, Vec<usize>) = match area.width {
         w if w >= 140 => (
             vec![
-                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR",
-                "PROMPT", "CACHE", "TTFT", "HIT%",
+                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
+                "HIT%",
             ],
             vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6, 5],
         ),
         w if w >= 120 => (
             vec![
-                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR",
-                "PROMPT", "CACHE", "TTFT",
+                "TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR", "PROMPT", "CACHE", "TTFT",
             ],
             vec![9, 7, 4, 24, 7, 7, 6, 7, 7, 6],
         ),
@@ -67,10 +65,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ),
         // <100: SLOT/ENDPOINT drop; a 7-wide spacer keeps the numeric
         // block at inner col 26.
-        _ => (
-            vec!["TIME", "ID", "", "OUT", "TOK/S"],
-            vec![9, 7, 7, 7, 7],
-        ),
+        _ => (vec!["TIME", "ID", "", "OUT", "TOK/S"], vec![9, 7, 7, 7, 7]),
     };
     let rows: Vec<Vec<String>> = app
         .filtered_requests()
@@ -102,11 +97,6 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             cells
         })
         .collect();
-    let table = widgets::make_table(
-        &headers,
-        rows,
-        &widths,
-        Style::new().fg(t.dim),
-    );
+    let table = widgets::make_table(&headers, rows, &widths, Style::new().fg(t.dim));
     f.render_widget(table, inner);
 }

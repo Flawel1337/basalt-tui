@@ -123,5 +123,5 @@ fn sample_logs() -> String {
         {"id": 1, "t": 100.0, "src": "srv", "lvl": "info", "msg": "hello"},
         {"id": 2, "t": 101.0, "src": "eng", "lvl": "warn", "msg": "careful"}
     ], "last": 2}"#
-    .to_string()
+        .to_string()
 }

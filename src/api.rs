@@ -73,9 +73,7 @@ impl BasaltClient {
         if !status.is_success() {
             return Err(ApiError::Network(format!("HTTP {status}")));
         }
-        resp.json()
-            .await
-            .map_err(|e| ApiError::Json(e.to_string()))
+        resp.json().await.map_err(|e| ApiError::Json(e.to_string()))
     }
 
     async fn post_action(&self, path: &str) -> std::result::Result<Value, ApiError> {

@@ -56,11 +56,16 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         let mut spans = vec![
             Span::styled(
                 format!("s{id:<2}"),
-                Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
+                Style::new()
+                    .fg(t.accent)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
             ),
             Span::styled(format!("{state:<8}"), Style::new().fg(t.fg)),
             // bracketed bar: fluid width = fill + 2 brackets.
-            Span::styled(widgets::bar_str(frac, meter_w - 2, true), Style::new().fg(t.warn)),
+            Span::styled(
+                widgets::bar_str(frac, meter_w - 2, true),
+                Style::new().fg(t.warn),
+            ),
         ];
         if show_ctx {
             // v10: 2-space gap, then the fixed right reservation block.
@@ -79,8 +84,14 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             ));
         }
         // Draft acceptance + expert lookups on a continuation line.
-        let offered = slot.get("drafts_offered").and_then(|x| x.as_i64()).unwrap_or(0);
-        let accepted = slot.get("drafts_accepted").and_then(|x| x.as_i64()).unwrap_or(0);
+        let offered = slot
+            .get("drafts_offered")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
+        let accepted = slot
+            .get("drafts_accepted")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
         let hit = slot.get("hit");
         if offered > 0 || hit.is_some() {
             let mut sub = Vec::new();

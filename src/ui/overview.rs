@@ -25,7 +25,11 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     .split(area);
     let inst = app.active_instance();
     let on = inst.conn == crate::state::ConnState::Live;
-    let val = if on { Style::new().fg(t.fg) } else { Style::new().fg(t.dim) };
+    let val = if on {
+        Style::new().fg(t.fg)
+    } else {
+        Style::new().fg(t.dim)
+    };
 
     render_metric(
         "DECODE",
@@ -72,7 +76,10 @@ fn render_metric(
     let inner = crate::ui::inner(area);
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled(value.to_string(), val.add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(
+                value.to_string(),
+                val.add_modifier(Modifier::BOLD),
+            )),
             widgets::history_graph_line(
                 series,
                 inner.width as usize,
@@ -86,7 +93,13 @@ fn render_metric(
 }
 
 /// EXPERTS tile: headline share + bar, then the VRAM/PCIe/RAM split.
-fn render_experts(inst: &crate::state::Instance, area: Rect, f: &mut Frame, t: &Theme, val: &Style) {
+fn render_experts(
+    inst: &crate::state::Instance,
+    area: Rect,
+    f: &mut Frame,
+    t: &Theme,
+    val: &Style,
+) {
     f.render_widget(
         widgets::panel("EXPERTS", Style::new().fg(t.panel), Style::new().fg(t.warn)),
         area,
@@ -114,20 +127,27 @@ fn render_experts(inst: &crate::state::Instance, area: Rect, f: &mut Frame, t: &
             if split.is_empty() {
                 split.push("split pending...".into());
             }
-            lines.push(Line::from(Span::styled(split.join("  "), Style::new().fg(t.dim))));
-        }
-        None => {
             lines.push(Line::from(Span::styled(
-                "expert data pending...",
+                split.join("  "),
                 Style::new().fg(t.dim),
-            )))
+            )));
         }
+        None => lines.push(Line::from(Span::styled(
+            "expert data pending...",
+            Style::new().fg(t.dim),
+        ))),
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 /// GPU compact tile: first GPU's temp/power/util + util sparkline.
-fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &mut Frame, t: &Theme) {
+fn render_gpu_compact(
+    app: &App,
+    inst: &crate::state::Instance,
+    area: Rect,
+    f: &mut Frame,
+    t: &Theme,
+) {
     f.render_widget(
         widgets::panel("GPU", Style::new().fg(t.panel), Style::new().fg(t.accent2)),
         area,

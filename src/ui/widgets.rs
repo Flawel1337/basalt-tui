@@ -11,7 +11,9 @@ use ratatui::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Unicode block ramp, low -> high density.
-const BLOCKS: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+const BLOCKS: [char; 8] = [
+    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}',
+];
 
 /// Render values as a sparkline string, scaled over the min..=max range.
 pub fn sparkline_str(values: &[f64]) -> String {
@@ -38,7 +40,11 @@ pub fn sparkline_line(values: &[f64], style: Style) -> Line<'static> {
 
 /// Horizontal fill bar: filled block, empty block.
 pub fn bar_str(frac: f64, width: usize, bracketed: bool) -> String {
-    let frac = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let frac = if frac.is_finite() {
+        frac.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let filled = (frac * width as f64).round() as usize;
     let mut s = String::new();
     if bracketed {
@@ -58,7 +64,11 @@ pub fn bar_str(frac: f64, width: usize, bracketed: bool) -> String {
 /// never a solid slab. Used by the hardware rows; callers keep the width
 /// bounded so segments stay readable.
 pub fn segment_meter(frac: f64, width: usize) -> String {
-    let frac = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let frac = if frac.is_finite() {
+        frac.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mut filled = (frac * width as f64).round() as usize;
     // Non-zero usage always shows at least one filled segment.
     if frac > 0.0 && filled == 0 {
@@ -89,7 +99,9 @@ pub fn gauge_line<'a>(
 /// eight lower-block shades. Height encodes the value relative to the
 /// recent-max horizon, so even a fully filled moment reads as shape, not
 /// color mass.
-const GRAPH_RAMP: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+const GRAPH_RAMP: [char; 8] = [
+    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}',
+];
 
 /// Recent-max horizon for a history graph (finite values only); 0.0 when empty.
 pub fn graph_horizon(values: &[f64]) -> f64 {
@@ -337,7 +349,10 @@ mod tests {
         assert_eq!(segment_meter(-1.0, 2), "\u{25b1}\u{25b1}");
         assert_eq!(segment_meter(f64::NAN, 3), "\u{25b1}\u{25b1}\u{25b1}");
         // Non-zero usage always shows at least one filled segment.
-        assert_eq!(segment_meter(0.01, 20), "\u{25b0}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}");
+        assert_eq!(
+            segment_meter(0.01, 20),
+            "\u{25b0}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}\u{25b1}"
+        );
     }
 
     #[test]
@@ -346,7 +361,10 @@ mod tests {
         let values: Vec<f64> = (0..=7).map(|x| x as f64).collect();
         let (s, horizon) = history_graph(&values, 8);
         assert_eq!(horizon, 7.0);
-        assert_eq!(s, "\u{2581}\u{2582}\u{2583}\u{2584}\u{2585}\u{2586}\u{2587}\u{2588}");
+        assert_eq!(
+            s,
+            "\u{2581}\u{2582}\u{2583}\u{2584}\u{2585}\u{2586}\u{2587}\u{2588}"
+        );
     }
 
     #[test]
@@ -377,22 +395,27 @@ mod tests {
 
     #[test]
     fn history_graph_line_has_max_label() {
-        let line = history_graph_line(
-            &[10.0, 20.0, 30.0],
-            20,
-            Style::new(),
-            Style::new(),
-        );
+        let line = history_graph_line(&[10.0, 20.0, 30.0], 20, Style::new(), Style::new());
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         // v5: ramp graph + `max NNN` right-aligned in its reserved column.
-        assert!(text.contains('\u{2588}'), "missing full ramp char: {text:?}");
+        assert!(
+            text.contains('\u{2588}'),
+            "missing full ramp char: {text:?}"
+        );
         assert!(text.contains("max 30"), "missing max label: {text:?}");
         assert_eq!(text.chars().count(), 20, "row width not honoured: {text:?}");
         // Narrow widths drop the label column instead of overflowing.
         let line = history_graph_line(&[10.0], 4, Style::new(), Style::new());
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(!text.contains("max"), "label leaked at narrow width: {text:?}");
-        assert_eq!(text.chars().count(), 4, "narrow graph width wrong: {text:?}");
+        assert!(
+            !text.contains("max"),
+            "label leaked at narrow width: {text:?}"
+        );
+        assert_eq!(
+            text.chars().count(),
+            4,
+            "narrow graph width wrong: {text:?}"
+        );
     }
 
     #[test]
@@ -436,17 +459,20 @@ mod tests {
         terminal
             .draw(|f| {
                 let area = f.area();
-                let chunks =
-                    Layout::default()
-                        .direction(ratatui::layout::Direction::Vertical)
-                        .constraints([
-                            Constraint::Length(3),
-                            Constraint::Length(1),
-                            Constraint::Min(0),
-                        ])
-                        .split(area);
+                let chunks = Layout::default()
+                    .direction(ratatui::layout::Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(3),
+                        Constraint::Length(1),
+                        Constraint::Min(0),
+                    ])
+                    .split(area);
                 f.render_widget(
-                    panel("Test", Style::new().fg(ratatui::style::Color::Green), Style::new()),
+                    panel(
+                        "Test",
+                        Style::new().fg(ratatui::style::Color::Green),
+                        Style::new(),
+                    ),
                     chunks[0],
                 );
                 f.render_widget(

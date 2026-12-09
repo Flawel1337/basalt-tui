@@ -131,19 +131,22 @@ async fn transient_status_cleared_after_evict_poll() {
 #[test]
 fn request_info_parses_new_fields() {
     let mut app = App::new(vec![Instance::new("t", "http://t.invalid")]);
-    app.apply_metrics(0, &serde_json::json!({
-        "requests": [
-            {
-                "id": "r_1", "path": "/v1/chat/completions", "slot": 1, "time": 1.0,
-                "duration_s": 2.0, "output_tokens": 376, "decode_tok_s": 222.1,
-                "prompt_tokens": 117898, "reused": 117608, "ttft_s": 0.34,
-                "hit_rate": 0.889, "finish": "stop"
-            },
-            {
-                "id": "r_2", "path": "/v1/completions", "time": 2.0
-            }
-        ]
-    }));
+    app.apply_metrics(
+        0,
+        &serde_json::json!({
+            "requests": [
+                {
+                    "id": "r_1", "path": "/v1/chat/completions", "slot": 1, "time": 1.0,
+                    "duration_s": 2.0, "output_tokens": 376, "decode_tok_s": 222.1,
+                    "prompt_tokens": 117898, "reused": 117608, "ttft_s": 0.34,
+                    "hit_rate": 0.889, "finish": "stop"
+                },
+                {
+                    "id": "r_2", "path": "/v1/completions", "time": 2.0
+                }
+            ]
+        }),
+    );
     let reqs = &app.active_instance().requests;
     assert_eq!(reqs.len(), 2);
     let ri = &reqs[0];
