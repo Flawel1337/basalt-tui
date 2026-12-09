@@ -122,3 +122,27 @@ strip, tab bar, footer).
 - **Footer:** keymap strip per the mockup.
 - Spacing and alignment follow the mockup's consistent grid; the width smoke
   test (100×30 / 140×40) must keep passing with the polished header.
+
+## r6 requests-tab amendment (2026-12-09 — owner live re-check)
+
+Owner verdict after r5: title row good; polish each tab one by one, starting
+with Requests. r6 scope = the Requests tab only (Slots/Hardware/Logs get their
+own later rounds — do not touch them).
+
+- **Full-height usage:** the requests content band uses the full available
+  height — the table fills the band (more rows visible), not a short table
+  floating in whitespace.
+- **Scrolling:** when more requests are loaded than fit, the table scrolls
+  (keyboard-driven, consistent with the app's freeze/refresh model) with a
+  position indicator; keys documented in help and/or a section-header hint.
+- **RAM cap:** cap the number of retained requests ("not load so much into
+  RAM") — a sensible fixed cap (~500 entries); scrolling operates against the
+  capped buffer.
+- **Responsive columns:** columns currently disappear too early when width
+  shrinks even though there is space. Use the available width; drop columns
+  only when genuinely needed; column set per the mock.
+- **Tab bar:** the Requests tab does not need a count badge — remove it (other
+  tabs' badges stay as committed).
+
+Visual reference: gateway workspace `mockups/requests.html` + `style.css`
+(requests table composition, panels, status pills).
