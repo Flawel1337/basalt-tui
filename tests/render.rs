@@ -232,6 +232,17 @@ fn tab_bar_marks_active_tab() {
         highlighted >= 4,
         "active-tab highlight missing ({highlighted} accent bold+underlined cells)"
     );
+    // r10: the Hardware tab is badge-free — no badge chip (dimmer bg)
+    // may sit between the Hardware and Logs tab labels.
+    let hw_start = row_text.find("Hardware").expect("Hardware tab label");
+    let logs_start = hw_start + row_text[hw_start..].find("Logs").expect("Logs tab label");
+    let gap_cells = &buf.content()[row + hw_start..row + logs_start];
+    // Plain tab-bar cells carry the band bg (t.bar); a badge chip would
+    // ride the dimmer chip bg instead.
+    assert!(
+        gap_cells.iter().all(|c| c.bg == t.bar),
+        "Hardware tab carries a badge chip: {row_text:?}"
+    );
 }
 
 /// r5: the sticky-header bands follow the mockup frame — title row
@@ -295,9 +306,10 @@ fn sticky_header_matches_mockup_frame() {
         .filter(|c| '\u{2581}' <= *c && *c <= '\u{2588}')
         .count();
     assert!(blocks >= 4, "sparkline row: {spark_row:?}");
-    // Tab row 7 (mockup `.tabbar`): badges only where data exists —
-    // Requests count, Hardware GPU count, Logs warn/error count; Slots
-    // stays badge-free; right-edge quick hints present at 140 cols.
+    // Tab row 7 (mockup `.tabbar`): r10 calm tab bar — only Logs keeps
+    // a data-driven badge (warn/error count); Requests (r6), Slots and
+    // Hardware (r10 owner directive) stay badge-free; right-edge quick
+    // hints present at 140 cols.
     let tab_row = &rows[7];
     assert!(tab_row.contains("Requests"), "tab row: {tab_row:?}");
     assert!(

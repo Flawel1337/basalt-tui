@@ -105,12 +105,12 @@ fn render_content(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
 /// prefixes (matching the `1`–`4` keys); the active tab is highlighted
 /// (accent + bold + underline — the mockup's accent border-bottom), the
 /// rest stay dim. Badges ride only where the data exists in state and
-/// the tab earns one: Hardware GPU count and the Logs warn/error count
-/// (mockup `.n` / `.warnbadge` pills); Requests stays badge-free (r6
-/// owner feedback) and Slots has none in the mockup. The right edge
-/// carries the dimmer quick-hint pair, dropped first on narrow rows.
+/// the tab earns one: the Logs warn/error count (mockup `.warnbadge`
+/// pill); Requests (r6 owner feedback), Slots (no mockup badge) and
+/// Hardware (r10 owner directive — calm tab bar) stay badge-free. The
+/// right edge carries the dimmer quick-hint pair, dropped first on
+/// narrow rows.
 fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let inst = app.active_instance();
     let warns = app
         .filtered_log_lines()
         .iter()
@@ -122,15 +122,13 @@ fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         })
         .count();
     // Per-tab badge: (text, is_warning) — only where state has data.
-    // r6: Requests carries no count badge (owner feedback); the other
-    // tabs keep their data-driven badges.
+    // r6: Requests carries no count badge (owner feedback); r10:
+    // Hardware is badge-free too (owner directive — calm tab bar);
+    // only Logs keeps a data-driven badge (the warn/error count).
     let badges: [(Option<String>, bool); 4] = [
         (None, false), // Requests: badge-free per r6 owner feedback.
         (None, false), // Slots: no badge in the mockup.
-        (
-            (!inst.gpus.is_empty()).then(|| inst.gpus.len().to_string()),
-            false,
-        ),
+        (None, false), // Hardware: badge-free per r10 owner directive.
         ((warns > 0).then(|| format!("{warns}\u{26a0}")), true),
     ];
     let mut spans = Vec::new();
