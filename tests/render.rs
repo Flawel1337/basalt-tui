@@ -536,6 +536,36 @@ fn has_ramp(line: &str) -> bool {
     false
 }
 
+/// v7: zone heights from the buffer — hardware panel block height
+/// (title row through its bottom border, inclusive) and the count of
+/// rendered request data rows.
+fn zone_heights(buf: &Buffer, width: u16) -> (usize, usize) {
+    let rows = buf_rows(buf, width);
+    let start = find_row(&rows, "HARDWARE").expect("hardware title row");
+    let end = rows[start + 1..]
+        .iter()
+        .position(|l| l.contains('\u{2514}'))
+        .map_or(start, |p| start + 1 + p);
+    (end - start + 1, request_row_count(buf, width))
+}
+
+/// v7: the hardware zone shrinks to ~8 rows (title + 4 merged gauge
+/// rows + conditional PCIe headroom) and the freed rows flow to the
+/// RECENT REQUESTS filler (v6 rule keeps priority).
+#[test]
+fn hardware_zone_shrinks_and_filler_keeps_priority() {
+    let buf = render(&twelve_requests_app(), 120, 34);
+    let (hw_rows, req_rows) = zone_heights(&buf, 120);
+    assert!(
+        hw_rows <= 8,
+        "hardware zone ~8 rows, got {hw_rows}"
+    );
+    assert!(
+        req_rows >= 8,
+        "requests filler keeps >=8 rows, got {req_rows}"
+    );
+}
+
 /// v7: merged hardware rows — label(6) + cube meter(14) + inline
 /// sparkline(10) + values at a FIXED column (col 34) in wide mode
 /// (inner >= 100 cols).

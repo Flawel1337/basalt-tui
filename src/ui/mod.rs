@@ -60,7 +60,7 @@ pub fn draw(app: &App, f: &mut Frame) {
     //
     // Logs panel height when open: a quarter of the screen, clamped; at
     // tight heights (<=35 rows) a fifth keeps room for the hardware
-    // section's breathing-room spacing.
+    // section's merged rows.
     let logs_h = if app.logs_open {
         if root.height <= 35 {
             (root.height / 5).clamp(5, 12)
@@ -73,7 +73,11 @@ pub fn draw(app: &App, f: &mut Frame) {
     // v5 minimums for the fixed zones.
     let header_h = 1u16;
     let mut hero = 4u16;
-    let mut slots_hw = 16u16;
+    // v7: the SLOTS|HARDWARE zone budgets the hardware panel at ~8 rows
+    // (title + 4 merged gauge rows + conditional PCIe headroom); SLOTS
+    // shares the zone (title + table header + slot rows). The freed rows
+    // flow to the RECENT REQUESTS filler (v6 rule).
+    let mut slots_hw = 8u16;
     let mut map_grid = experts_map::rows_for(app.logs_open, root.width);
     let mut logs_h = logs_h;
     // v6: the EXPERTS MAP keeps its width-based grid rows at normal
@@ -112,16 +116,15 @@ pub fn draw(app: &App, f: &mut Frame) {
     } else {
         // Tight terminal: squeeze the compressible fixed zones while
         // requests keeps its 8-table-row floor — SLOTS|HARDWARE first
-        // (floor 11 on >= 34-row terminals, so the requests filler can
-        // reach its floor while the hardware panel still fits the
-        // cube-meter gauges + a history row; floor 15 below that,
-        // keeping the full title-case history), then the logs (floor 5:
-        // three log lines + panel chrome). The hero (bordered tiles:
-        // title + value + history graph + bottom border = 4 rows) and
-        // the map grid (width-based rows) keep their v5 minimums — the
-        // requests filler absorbs the deficit. Anything still unfunded
-        // comes out of the requests zone (ultra-tight last resort).
-        let slots_floor = if root.height >= 34 { 11 } else { 15 };
+        // (v7 floor 8 at every height: title + 4 merged gauge rows +
+        // conditional PCIe headroom, no separate history section), then
+        // the logs (floor 5: three log lines + panel chrome). The hero
+        // (bordered tiles: title + value + history graph + bottom
+        // border = 4 rows) and the map grid (width-based rows) keep
+        // their v5 minimums — the requests filler absorbs the deficit.
+        // Anything still unfunded comes out of the requests zone
+        // (ultra-tight last resort).
+        let slots_floor = 8;
         let mut deficit = requests_floor - budget;
         let take = deficit.min((slots_hw - slots_floor) as i32);
         slots_hw -= take as u16;
