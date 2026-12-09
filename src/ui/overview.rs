@@ -1,10 +1,10 @@
-//! Overview: hero row (decode / prefill / experts), GPU strip, recent
-//! requests mini table, totals strip.
+//! Hero strip (v2 row 1): DECODE / PREFILL tok/s + sparklines,
+//! EXPERTS % bar (VRAM/PCIe/RAM split), GPU compact (temp/power/util).
 
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -14,101 +14,82 @@ use crate::state::App;
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
-pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let chunks = Layout::vertical([
-        Constraint::Length(5), // hero row
-        Constraint::Length(3), // GPU strip
-        Constraint::Min(3),    // recent requests
-        Constraint::Length(1), // totals strip
-    ])
-    .split(area);
-
-    render_hero(app, chunks[0], f, t);
-    render_gpu(app, chunks[1], f, t);
-    render_recent(app, chunks[2], f, t);
-    render_totals(app, chunks[3], f, t);
-}
-
-fn live(app: &App) -> bool {
-    app.active_instance().conn == crate::state::ConnState::Live
-}
-
-fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let chunks = Layout::horizontal([
-        Constraint::Percentage(30),
-        Constraint::Percentage(30),
-        Constraint::Percentage(40),
+pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let cols = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Min(0),
+        Constraint::Min(0),
+        Constraint::Min(0),
     ])
     .split(area);
     let inst = app.active_instance();
-    let on = live(app);
-    let val_style = if on { Style::new().fg(t.fg) } else { Style::new().fg(t.dim) };
+    let on = inst.conn == crate::state::ConnState::Live;
+    let val = if on { Style::new().fg(t.fg) } else { Style::new().fg(t.dim) };
 
-    // DECODE
-    f.render_widget(
-        widgets::panel(
-            "DECODE",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent),
-        ),
-        chunks[0],
+    render_metric(
+        "DECODE",
+        &format!("{} tok/s", format::tok_s(inst.decode_tps)),
+        &app.rings.decode.values(),
+        inst.live_state.as_deref().unwrap_or("\u{2014}"),
+        cols[0],
+        f,
+        t,
+        &val,
     );
-    let inner = crate::ui::inner(chunks[0]);
+    render_metric(
+        "PREFILL",
+        &format!("{} tok/s", format::tok_s(inst.prefill_tps)),
+        &app.rings.prefill.values(),
+        format!("live: {}", inst.live_state.as_deref().unwrap_or("\u{2014}")),
+        cols[1],
+        f,
+        t,
+        &val,
+    );
+    render_experts(inst, cols[2], f, t, &val);
+    render_gpu_compact(app, inst, cols[3], f, t);
+}
+
+/// One tok/s metric tile: value, sparkline, sub-line.
+fn render_metric(
+    title: &'static str,
+    value: &str,
+    series: &[f64],
+    sub: &str,
+    area: Rect,
+    f: &mut Frame,
+    t: &Theme,
+    val: &Style,
+) {
+    f.render_widget(
+        widgets::panel(title, Style::new().fg(t.panel), Style::new().fg(t.accent)),
+        area,
+    );
+    let inner = crate::ui::inner(area);
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled(
-                format!("{} tok/s", format::tok_s(inst.decode_tps)),
-                val_style.add_modifier(ratatui::style::Modifier::BOLD),
-            )),
-            widgets::sparkline_line(
-                &app.rings.decode.values(),
-                Style::new().fg(t.spark),
-            ),
+            Line::from(Span::styled(value.to_string(), val.add_modifier(Modifier::BOLD))),
+            widgets::sparkline_line(series, Style::new().fg(t.spark)),
+            Line::from(Span::styled(sub.to_string(), Style::new().fg(t.dim))),
         ]),
         inner,
     );
+}
 
-    // PREFILL
+/// EXPERTS tile: headline share + bar, then the VRAM/PCIe/RAM split.
+fn render_experts(inst: &crate::state::Instance, area: Rect, f: &mut Frame, t: &Theme, val: &Style) {
     f.render_widget(
-        widgets::panel(
-            "PREFILL",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent2),
-        ),
-        chunks[1],
+        widgets::panel("EXPERTS", Style::new().fg(t.panel), Style::new().fg(t.warn)),
+        area,
     );
-    let inner = crate::ui::inner(chunks[1]);
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                format!("{} tok/s", format::tok_s(inst.prefill_tps)),
-                val_style.add_modifier(ratatui::style::Modifier::BOLD),
-            )),
-            widgets::sparkline_line(
-                &app.rings.prefill.values(),
-                Style::new().fg(t.spark),
-            ),
-        ]),
-        inner,
-    );
-
-    // EXPERTS (VRAM / PCIe / RAM split)
-    f.render_widget(
-        widgets::panel(
-            "EXPERTS",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.warn),
-        ),
-        chunks[2],
-    );
-    let inner = crate::ui::inner(chunks[2]);
+    let inner = crate::ui::inner(area);
     let mut lines = Vec::new();
     match &inst.experts {
         Some(e) => {
-            let bar_w = inner.width.saturating_sub(14) as usize;
+            let bar_w = (inner.width as usize).saturating_sub(14).max(4);
             lines.push(Line::from(Span::styled(
                 format!("VRAM {}", format::pct(e.vram.unwrap_or(0.0))),
-                val_style.add_modifier(ratatui::style::Modifier::BOLD),
+                val.add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from(Span::styled(
                 widgets::bar_str(e.vram.unwrap_or(0.0), bar_w, false),
@@ -121,33 +102,29 @@ fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             if let Some(x) = e.ram {
                 split.push(format!("RAM {}", format::pct(x)));
             }
-            if !split.is_empty() {
-                lines.push(Line::from(Span::styled(
-                    split.join("  "),
-                    Style::new().fg(t.dim),
-                )));
+            if split.is_empty() {
+                split.push("split pending...".into());
             }
+            lines.push(Line::from(Span::styled(split.join("  "), Style::new().fg(t.dim))));
         }
-        None => lines.push(Line::from(Span::styled(
-            "expert data pending...",
-            Style::new().fg(t.dim),
-        ))),
+        None => {
+            lines.push(Line::from(Span::styled(
+                "expert data pending...",
+                Style::new().fg(t.dim),
+            )))
+        }
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-fn render_gpu(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let inst = app.active_instance();
+/// GPU compact tile: first GPU's temp/power/util + util sparkline.
+fn render_gpu_compact(app: &App, inst: &crate::state::Instance, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(
-        widgets::panel(
-            "GPU",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent),
-        ),
+        widgets::panel("GPU", Style::new().fg(t.panel), Style::new().fg(t.accent2)),
         area,
     );
     let inner = crate::ui::inner(area);
-    if inst.gpus.is_empty() {
+    let Some(g) = inst.gpus.first() else {
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 "GPU data pending...",
@@ -156,112 +133,46 @@ fn render_gpu(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             inner,
         );
         return;
-    }
-    let mut lines = Vec::new();
-    for g in &inst.gpus {
-        let power = match (g.power, g.power_limit) {
-            (Some(p), Some(l)) => format!("{:.0}W/{:.0}W", p, l),
-            (Some(p), None) => format!("{:.0}W", p),
-            _ => "\u{2014}".to_string(),
-        };
-        let util = g
-            .util
-            .map(|u| format!("util {:.0}%", u))
-            .unwrap_or_else(|| "util \u{2014}".into());
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("GPU{} ", g.index),
-                Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(
-                    "{}C  {}  {}  ",
-                    g.temp.map(|x| format!("{x:.0}")).unwrap_or("\u{2014}".into()),
-                    power,
-                    util
-                ),
-                Style::new().fg(t.fg),
-            ),
-            Span::styled(
-                widgets::sparkline_str(&app.rings.gpu_util.values()),
-                Style::new().fg(t.spark),
-            ),
-        ]));
-    }
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
-fn render_recent(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    };
+    let power = match (g.power, g.power_limit) {
+        (Some(p), Some(l)) => format!("{:.0}/{:.0}W", p, l),
+        (Some(p), None) => format!("{:.0}W", p),
+        _ => "\u{2014}".to_string(),
+    };
+    let util = g
+        .util
+        .map(|u| format!("util {:.0}%", u))
+        .unwrap_or_else(|| "util \u{2014}".into());
     f.render_widget(
-        widgets::panel(
-            "Recent requests",
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent2),
-        ),
-        area,
+        Paragraph::new(vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("GPU{} ", g.index),
+                    Style::new().fg(t.accent2).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(
+                        "{}C  {}  {}",
+                        g.temp.map(|x| format!("{x:.0}")).unwrap_or("\u{2014}".into()),
+                        power,
+                        util
+                    ),
+                    Style::new().fg(t.fg),
+                ),
+            ]),
+            widgets::sparkline_line(&app.rings.gpu_util.values(), Style::new().fg(t.spark)),
+            Line::from(Span::styled(
+                g.throttle
+                    .is_empty()
+                    .then(|| "no throttle".to_string())
+                    .unwrap_or_else(|| format!("throttle: {}", g.throttle)),
+                if g.throttle.is_empty() {
+                    Style::new().fg(t.dim)
+                } else {
+                    Style::new().fg(t.bad)
+                },
+            )),
+        ]),
+        inner,
     );
-    let inner = crate::ui::inner(area);
-    let inst = app.active_instance();
-    let rows: Vec<Vec<String>> = inst
-        .requests
-        .iter()
-        .take(6)
-        .map(|r| {
-            vec![
-                format::clock(r.time),
-                r.id.clone(),
-                r.slot.map(|s| format!("s{s}")).unwrap_or_else(|| "-".into()),
-                r.path.clone(),
-                r.output_tokens
-                    .map(format::count)
-                    .unwrap_or_else(|| "-".into()),
-                format::tok_s(r.decode_tok_s),
-                r.duration_s
-                    .map(format::duration)
-                    .unwrap_or_else(|| "-".into()),
-            ]
-        })
-        .collect();
-    let fixed = 8 + 8 + 4 + 8 + 8 + 7 + 6; // columns + gaps
-    let endpoint_w = (inner.width as usize).saturating_sub(fixed + 2).max(6);
-    let table = widgets::make_table(
-        &["TIME", "ID", "SLOT", "ENDPOINT", "OUT", "TOK/S", "DUR"],
-        rows,
-        &[8, 8, 4, endpoint_w, 8, 8, 7],
-        Style::new().fg(t.dim),
-    );
-    f.render_widget(table, inner);
-}
-
-fn render_totals(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let inst = app.active_instance();
-    let mut spans = vec![Span::styled(
-        format!(
-            "{}  ",
-            inst.live_state.as_deref().unwrap_or("\u{2014}")
-        ),
-        Style::new().fg(t.accent),
-    )];
-    if let Some(tot) = &inst.totals {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        spans.push(Span::styled(
-            format!(
-                "{} req · {} prompt · {} cache-written · up {}",
-                format::tok_s(Some(tot.requests as f64)),
-                format::tok_s(Some(tot.prompt as f64)),
-                format::tok_s(Some(tot.written as f64)),
-                format::duration(now.saturating_sub(tot.since) as f64),
-            ),
-            Style::new().fg(t.fg),
-        ));
-    } else {
-        spans.push(Span::styled(
-            "totals pending...",
-            Style::new().fg(t.dim),
-        ));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

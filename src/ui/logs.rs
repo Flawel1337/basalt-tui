@@ -1,4 +1,5 @@
-//! Logs view: live stream from `/api/logs`; `a` all / `w` warnings-only.
+//! LOGS panel (v2, `l` toggle): live stream from `/api/logs`;
+//! `w` toggles warnings-only inside the panel.
 
 use ratatui::{
     Frame,
@@ -15,12 +16,12 @@ use crate::ui::widgets;
 
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let mode = match app.log_filter {
-        LogFilter::All => "a:all  w:warnings  (current: all)",
-        LogFilter::Warnings => "a:all  w:warnings  (current: warnings)",
+        LogFilter::All => "all",
+        LogFilter::Warnings => "warnings-only",
     };
     f.render_widget(
         widgets::panel(
-            format!("Logs — {mode}"),
+            format!("LOGS — w filter: {mode}"),
             Style::new().fg(t.panel),
             Style::new().fg(t.accent),
         ),

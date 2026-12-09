@@ -138,3 +138,23 @@ toggleable panel, not a tab.
 | 3,109 req - 272.8M prompt - 4.8M cache - up 3.9d             [keymap]     |
 +---------------------------------------------------------------------------+
 ```
+
+### v2.1 — EXPERTS MAP panel (owner addendum 2026-12-09)
+
+TUI version of the web dashboard's hex expert map, as a full-width row between the
+SLOTS|HARDWARE row and RECENT REQUESTS.
+
+- Source: `/metrics` `experts_map` = {total, window_s, tier[640], routed[640],
+  recent[640]} (tier/routed/recent are per sampled expert; indices align).
+- Grid: one char per sampled expert, row-major; cells = inner_width * rows with rows
+  2-3 (shrink to 1 when the logs panel is open or width <100 cols); when
+  tier.length > cells, stride-sample evenly; caption shows "{shown} of {total} shown".
+- Encoding mirrors the web hex map (app.js: "Colour: where it lives. Brightness:
+  lookups in the last seconds. Ember edge: looked up from RAM in the last second"):
+  - symbol = where it lives (tier index -> vram/peer/ram/ssd): `█ ▓ ▒ ░`
+  - color brightness = routed lookups within window_s (4 shades of the tier colour)
+  - recent[i] < 1.0 -> ember accent colour (the web's "ember edge")
+- Caption/legend line: `█ VRAM  ▓ peer  ▒ RAM  ░ SSD · bright = recent lookups ·
+  ember = lookup <1s`.
+- Tests: render test asserts grid rows adapt to width with the stride caption, and an
+  empty experts_map renders a caption-only panel without panicking.

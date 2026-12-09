@@ -74,6 +74,22 @@ pub fn duration(secs: f64) -> String {
     }
 }
 
+/// Compact count with K/M/B suffixes, e.g. `39K`, `1.5M`, `2.2B`.
+pub fn compact_count(v: f64) -> String {
+    if !v.is_finite() || v < 0.0 {
+        return "\u{2014}".into();
+    }
+    if v < 1000.0 {
+        format!("{v:.0}")
+    } else if v < 1e6 {
+        format!("{:.0}K", v / 1e3)
+    } else if v < 1e9 {
+        format!("{:.1}M", v / 1e6)
+    } else {
+        format!("{:.1}B", v / 1e9)
+    }
+}
+
 /// Ratio (0..=1+) -> percent string, e.g. `97.3%`.
 pub fn pct(ratio: f64) -> String {
     if !ratio.is_finite() {
@@ -136,6 +152,17 @@ mod tests {
         assert_eq!(duration(340_000.0), "3.9 d");
         assert_eq!(duration(276_480.0), "3.2 d");
         assert_eq!(duration(-1.0), "\u{2014}");
+    }
+
+    #[test]
+    fn compact_count_formatting() {
+        assert_eq!(compact_count(0.0), "0");
+        assert_eq!(compact_count(999.0), "999");
+        assert_eq!(compact_count(39_000.0), "39K");
+        assert_eq!(compact_count(262_144.0), "262K");
+        assert_eq!(compact_count(1_500_000.0), "1.5M");
+        assert_eq!(compact_count(2_200_000_000.0), "2.2B");
+        assert_eq!(compact_count(-5.0), "\u{2014}");
     }
 
     #[test]

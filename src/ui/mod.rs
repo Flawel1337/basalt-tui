@@ -1,4 +1,10 @@
-//! UI entry: header, view routing, status line, footer keymap, help overlay.
+//! UI entry: dense single-view dashboard (v2).
+//!
+//! One screen: header, hero strip (decode/prefill/experts/GPU),
+//! SLOTS | HARDWARE row, full-width RECENT REQUESTS table, optional
+//! in-place LOGS panel (`l` toggle), totals strip + keymap footer.
+//! Responsive: >=100 cols side-by-side slots/hardware; <100 cols stacked;
+//! <80 cols the compact single-column fallback.
 
 pub mod hardware;
 pub mod logs;
@@ -18,7 +24,7 @@ use ratatui::{
     widgets::{Block, Paragraph},
 };
 
-use crate::state::{App, ConnState, View};
+use crate::state::{App, ConnState};
 
 /// Inner rect of a bordered panel (1-column inset).
 pub fn inner(area: Rect) -> Rect {
@@ -43,30 +49,55 @@ pub fn draw(app: &App, f: &mut Frame) {
         return;
     }
 
-    let chunks = Layout::vertical([
-        Constraint::Length(2), // header: title + tabs
-        Constraint::Min(3),    // content
-        Constraint::Length(1), // status line
-        Constraint::Length(1), // footer keymap
-    ])
-    .split(root);
+    // Logs panel height when open: a quarter of the screen, clamped.
+    let logs_h = (root.height / 4).clamp(5, 12);
+    let mut constraints = vec![
+        Constraint::Length(1), // header
+        Constraint::Length(5), // hero strip
+        Constraint::Min(6),    // SLOTS | HARDWARE
+        Constraint::Min(4),    // RECENT REQUESTS
+    ];
+    if app.logs_open {
+        constraints.push(Constraint::Length(logs_h));
+    }
+    constraints.push(Constraint::Length(1)); // totals strip
+    constraints.push(Constraint::Length(1)); // footer keymap
+    let chunks = Layout::vertical(constraints).split(root);
 
     header(app, chunks[0], f, t);
-    match app.view {
-        View::Overview => overview::render(app, chunks[1], f, t),
-        View::Requests => requests::render(app, chunks[1], f, t),
-        View::Slots => slots::render(app, chunks[1], f, t),
-        View::Hardware => hardware::render(app, chunks[1], f, t),
-        View::Logs => logs::render(app, chunks[1], f, t),
+    overview::render_hero(app, chunks[1], f, t);
+    render_slots_hardware(app, chunks[2], f, t);
+    requests::render(app, chunks[3], f, t);
+    let mut i = 4;
+    if app.logs_open {
+        logs::render(app, chunks[i], f, t);
+        i += 1;
     }
-    status(app, chunks[2], f, t);
-    footer(app, chunks[3], f, t);
+    totals(app, chunks[i], f, t);
+    footer(app, chunks[i + 1], f, t);
 
     if app.help {
         help(app, root, f, t);
     }
 }
 
+/// Row 2: SLOTS | HARDWARE side by side (>=100 cols) or stacked (<100).
+fn render_slots_hardware(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    if area.width >= 100 {
+        let cols =
+            Layout::horizontal([Constraint::Min(0), Constraint::Min(0)]).split(area);
+        slots::render(app, cols[0], f, t);
+        hardware::render(app, cols[1], f, t);
+    } else {
+        let rows =
+            Layout::vertical([Constraint::Min(0), Constraint::Min(0)]).split(area);
+        slots::render(app, rows[0], f, t);
+        hardware::render(app, rows[1], f, t);
+    }
+}
+
+/// Single-line header: title, instance/model, state badge, instance dots,
+/// frozen marker, theme name.
 fn header(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let badge = match inst.conn {
@@ -75,7 +106,7 @@ fn header(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ConnState::Unauthorized => ("UNAUTH", t.warn),
         ConnState::Unknown => ("...", t.dim),
     };
-    let title = Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             " Basalt ",
             Style::new().fg(t.bg).bg(t.accent).add_modifier(Modifier::BOLD),
@@ -88,100 +119,81 @@ fn header(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             format!(" [{}] ", badge.0),
             Style::new().fg(badge.1).add_modifier(Modifier::BOLD),
         ),
-    ]);
-    // Instance dots on the right.
-    let dots: Vec<Span> = app
-        .instances
-        .iter()
-        .enumerate()
-        .map(|(i, inst)| {
-            let active = i == app.active;
-            let dot = match inst.conn {
-                ConnState::Live => "\u{25cf}",
-                _ => "\u{25cb}",
-            };
-            Span::styled(
-                format!(" {}{dot} ", inst.name),
-                if active {
-                    Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::new().fg(t.dim)
-                },
-            )
-        })
-        .collect();
-    let title = Line::from(title.spans.into_iter().chain(dots).collect::<Vec<_>>());
-    let tabs = {
-        let mut spans: Vec<Span> = Vec::new();
-        for (i, v) in View::ALL.iter().enumerate() {
-            let active = *v == app.view;
-            spans.push(Span::styled(
-                format!(" {} {} ", i + 1, v.label()),
-                if active {
-                    Style::new().fg(t.bg).bg(t.accent)
-                } else {
-                    Style::new().fg(t.dim)
-                },
-            ));
-        }
-        if app.frozen {
-            spans.push(Span::styled(
-                " [FROZEN] ",
-                Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
-            ));
-        }
+    ];
+    // Instance dots.
+    spans.extend(app.instances.iter().enumerate().map(|(i, inst)| {
+        let active = i == app.active;
+        let dot = match inst.conn {
+            ConnState::Live => "\u{25cf}",
+            _ => "\u{25cb}",
+        };
+        Span::styled(
+            format!(" {}{dot} ", inst.name),
+            if active {
+                Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().fg(t.dim)
+            },
+        )
+    }));
+    if app.frozen {
         spans.push(Span::styled(
-            format!(" theme:{} ", t.name),
-            Style::new().fg(t.dim),
+            " [FROZEN] ",
+            Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
         ));
-        Line::from(spans)
-    };
-    f.render_widget(
-        Paragraph::new(vec![title, tabs]),
-        area,
-    );
+    }
+    spans.push(Span::styled(
+        format!(" theme:{} ", t.name),
+        Style::new().fg(t.dim),
+    ));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn status(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+/// Totals strip: transient status/detail, else lifetime totals.
+fn totals(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let line = if let Some(s) = &app.status {
         Span::styled(format!(" {s} "), Style::new().fg(t.good))
     } else if let Some(d) = &inst.detail {
         Span::styled(format!(" {d} "), Style::new().fg(t.warn))
-    } else {
-        let hint = match app.view {
-            View::Requests => " / filter by text",
-            View::Logs => " a all / w warnings",
-            _ => "",
-        };
-        let n = app.instances.len();
+    } else if let Some(tot) = &inst.totals {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         Span::styled(
-            format!(" {n} instance(s) · Tab switch{hint} "),
-            Style::new().fg(t.dim),
+            format!(
+                " {} · {} req · {} prompt · {} cache · up {} ",
+                inst.live_state.as_deref().unwrap_or("\u{2014}"),
+                crate::format::count(tot.requests as i64),
+                crate::format::tok_s(Some(tot.prompt as f64)),
+                crate::format::tok_s(Some(tot.written as f64)),
+                crate::format::duration(now.saturating_sub(tot.since) as f64),
+            ),
+            Style::new().fg(t.fg),
         )
+    } else {
+        Span::styled(" totals pending... ", Style::new().fg(t.dim))
     };
-    f.render_widget(Paragraph::new(Line::from(line)), area);
+    f.render_widget(Paragraph::new(Line::from(vec![line])), area);
 }
 
+/// Footer keymap (v2: no 1-5 view keys).
 fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let mut parts: Vec<(&str, &str)> = vec![
-        ("1-5", "views"),
+    let _ = app;
+    let parts: Vec<(&str, &str)> = vec![
         ("Tab", "instance"),
-        ("u", "unload/load"),
+        ("u", "model"),
         ("x", "evict"),
         ("b", "browser"),
         ("Space", "freeze"),
         ("r", "refresh"),
         ("t", "theme"),
+        ("l", "logs"),
+        ("/", "filter"),
         ("?", "help"),
         ("q", "quit"),
     ];
-    if app.view == View::Requests {
-        parts.push(("/", "filter"));
-    }
-    if app.view == View::Logs {
-        parts.push(("a/w", "log filter"));
-    }
     let mut spans = Vec::new();
     for (i, (k, v)) in parts.iter().enumerate() {
         if i > 0 {
@@ -209,13 +221,13 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         popup,
     );
     let keys = [
-        ("1-5", "switch view (Overview/Requests/Slots/Hardware/Logs)"),
         ("Tab / S-Tab", "switch instance"),
+        ("l", "toggle the logs panel"),
+        ("w", "logs: warnings-only (while panel open)"),
+        ("/", "filter requests by text"),
         ("u", "unload or load model"),
         ("x", "evict conversation cache"),
         ("b", "open instance URL in browser"),
-        ("/", "filter requests (Requests view)"),
-        ("a / w", "logs: all / warnings-only"),
         ("Space", "freeze rendering (keeps collecting)"),
         ("r", "force refresh"),
         ("t", "cycle theme"),
@@ -256,6 +268,7 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), inner(popup));
 }
 
+/// Compact fallback (<80 cols): dense single column, no panels.
 fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let badge = match inst.conn {
@@ -276,17 +289,13 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             ),
         ]),
         Line::from(Span::styled(
-            format!("view: {}", app.view.label()),
-            Style::new().fg(t.dim),
-        )),
-        Line::from(Span::styled(
             format!(
                 "DECODE {} tok/s  PREFILL {} tok/s",
                 crate::format::tok_s(inst.decode_tps),
                 crate::format::tok_s(inst.prefill_tps)
             ),
             Style::new().fg(t.fg),
-        )),
+        ))),
     ];
     if let Some(g) = inst.gpus.first() {
         lines.push(Line::from(Span::styled(
@@ -302,12 +311,17 @@ fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     }
     if let Some(tot) = &inst.totals {
         lines.push(Line::from(Span::styled(
-            format!("{} req", crate::format::tok_s(Some(tot.requests as f64))),
+            format!(
+                "{} req · {} prompt · up {}",
+                crate::format::count(tot.requests as i64),
+                crate::format::tok_s(Some(tot.prompt as f64)),
+                crate::format::tok_s(Some(tot.written as f64)),
+            ),
             Style::new().fg(t.dim),
         )));
     }
     lines.push(Line::from(Span::styled(
-        "q quit · Tab instance · 1-5 views · ? help",
+        "q quit · Tab instance · l logs · / filter · ? help",
         Style::new().fg(t.dim),
     )));
     f.render_widget(

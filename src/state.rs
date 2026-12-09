@@ -267,6 +267,8 @@ pub struct App {
     /// True while the filter input is being edited.
     pub filtering: bool,
     pub log_filter: LogFilter,
+    /// v2: the in-place LOGS panel is visible (toggled with `l`).
+    pub logs_open: bool,
     /// Set whenever the screen should be redrawn.
     pub dirty: bool,
 }
@@ -285,6 +287,7 @@ impl App {
             filter: String::new(),
             filtering: false,
             log_filter: LogFilter::All,
+            logs_open: false,
             dirty: true,
         }
     }

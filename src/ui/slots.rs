@@ -1,8 +1,9 @@
-//! Slots view: per-slot panels (tok/s, ctx fill, drafting, expert split).
+//! SLOTS panel (v2 row 2, left): one dense line per slot — state, context
+//! fill bar, draft acceptance, expert lookups.
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::Style,
     text::{Line, Span},
     widgets::Paragraph,
@@ -12,9 +13,13 @@ use crate::format;
 use crate::state::App;
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
-use serde_json::Value;
 
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    f.render_widget(
+        widgets::panel("SLOTS", Style::new().fg(t.panel), Style::new().fg(t.accent)),
+        area,
+    );
+    let inner = crate::ui::inner(area);
     let inst = app.active_instance();
     let Some(arr) = inst.slots.as_ref().and_then(|v| v.as_array()) else {
         f.render_widget(
@@ -22,96 +27,77 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 "Waiting for /slots data...",
                 Style::new().fg(t.dim),
             ))),
-            area,
+            inner,
         );
         return;
     };
-    let n = arr.len().clamp(1, 6);
-    let chunks = Layout::horizontal(
-        std::iter::repeat_n(Constraint::Min(0), n).collect::<Vec<_>>(),
-    )
-    .split(area);
-    for (i, slot) in arr.iter().enumerate().take(chunks.len()) {
-        render_slot(slot, chunks[i], f, t, i);
-    }
-}
-
-fn render_slot(slot: &Value, area: Rect, f: &mut Frame, t: &Theme, idx: usize) {
-    let id = slot.get("id").and_then(|x| x.as_i64()).unwrap_or(idx as i64);
-    let state = slot
-        .get("state")
-        .and_then(|x| x.as_str())
-        .unwrap_or("\u{2014}");
-    let tok_s = slot.get("tok_s").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    f.render_widget(
-        widgets::panel(
-            format!("Slot {id}"),
-            Style::new().fg(t.panel),
-            Style::new().fg(t.accent),
-        ),
-        area,
-    );
-    let inner = crate::ui::inner(area);
-
-    let mut lines = vec![Line::from(vec![
-        Span::styled(format!("{state}  "), Style::new().fg(t.fg)),
-        Span::styled(
-            format!("{} tok/s", format::tok_s(Some(tok_s))),
-            Style::new().fg(t.accent2),
-        ),
-    ])];
-
-    // Context fill.
-    let ctx_used = slot.get("ctx_used").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let n_ctx = slot.get("n_ctx").and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let frac = if n_ctx > 0.0 { ctx_used / n_ctx } else { 0.0 };
-    let bar_w = (inner.width as usize).saturating_sub(12);
-    lines.push(Line::from(Span::styled(
-        format!(
-            "CTX {}/{}  {}",
-            ctx_used as i64,
-            n_ctx as i64,
-            widgets::bar_str(frac, bar_w, false)
-        ),
-        Style::new().fg(t.warn),
-    )));
-
-    // Drafting acceptance.
-    let offered = slot.get("drafts_offered").and_then(|x| x.as_i64()).unwrap_or(0);
-    let accepted = slot.get("drafts_accepted").and_then(|x| x.as_i64()).unwrap_or(0);
-    if offered > 0 {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "draft acc {}  ({}/{})",
-                format::pct(accepted as f64 / offered as f64),
-                accepted,
-                offered
+    let bar_w = (inner.width as usize).saturating_sub(38).max(4);
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, slot) in arr.iter().enumerate().take(inner.height as usize) {
+        let id = slot.get("id").and_then(|x| x.as_i64()).unwrap_or(i as i64);
+        let state = slot
+            .get("state")
+            .and_then(|x| x.as_str())
+            .unwrap_or("\u{2014}");
+        let ctx_used = slot.get("ctx_used").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let n_ctx = slot.get("n_ctx").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let frac = if n_ctx > 0.0 { ctx_used / n_ctx } else { 0.0 };
+        let mut spans = vec![
+            Span::styled(
+                format!("s{id:<2}"),
+                Style::new().fg(t.accent).add_modifier(ratatui::style::Modifier::BOLD),
             ),
-            Style::new().fg(t.fg),
+            Span::styled(format!("{state:<9}"), Style::new().fg(t.fg)),
+            Span::styled(
+                format!(
+                    "ctx {}/{} ",
+                    format::compact_count(ctx_used),
+                    format::compact_count(n_ctx)
+                ),
+                Style::new().fg(t.dim),
+            ),
+            Span::styled(
+                widgets::bar_str(frac, bar_w, true),
+                Style::new().fg(t.warn),
+            ),
+            Span::styled(format!(" {}", format::pct(frac)), Style::new().fg(t.fg)),
+        ];
+        // Draft acceptance + expert lookups on a continuation line.
+        let offered = slot.get("drafts_offered").and_then(|x| x.as_i64()).unwrap_or(0);
+        let accepted = slot.get("drafts_accepted").and_then(|x| x.as_i64()).unwrap_or(0);
+        let hit = slot.get("hit");
+        if offered > 0 || hit.is_some() {
+            let mut sub = Vec::new();
+            if offered > 0 {
+                sub.push(format!(
+                    "draft {}",
+                    format::pct(accepted as f64 / offered as f64)
+                ));
+            }
+            if let Some(hit) = hit {
+                for (label, key) in [("VRAM", "vram"), ("PCIe", "peer"), ("RAM", "cpu")] {
+                    if let Some(x) = hit.get(key).and_then(|x| x.as_f64()) {
+                        sub.push(format!("{label} {}", format::pct(x)));
+                    }
+                }
+                if let Some(ls) = hit.get("lookups_s").and_then(|x| x.as_f64()) {
+                    sub.push(format!("look/s {ls:.0}"));
+                }
+            }
+            lines.push(Line::from(spans));
+            lines.push(Line::from(Span::styled(
+                format!("     {}", sub.join(" · ")),
+                Style::new().fg(t.dim),
+            )));
+        } else {
+            lines.push(Line::from(spans));
+        }
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "No slots reported.",
+            Style::new().fg(t.dim),
         )));
     }
-
-    // Expert-lookup split.
-    if let Some(hit) = slot.get("hit") {
-        let mut parts = Vec::new();
-        for (label, key) in [("VRAM", "vram"), ("peer", "peer"), ("RAM", "cpu")] {
-            if let Some(x) = hit.get(key).and_then(|x| x.as_f64()) {
-                parts.push(format!("{label} {}", format::pct(x)));
-            }
-        }
-        if !parts.is_empty() {
-            lines.push(Line::from(Span::styled(
-                parts.join("  "),
-                Style::new().fg(t.dim),
-            )));
-        }
-        if let Some(ls) = hit.get("lookups_s").and_then(|x| x.as_f64()) {
-            lines.push(Line::from(Span::styled(
-                format!("lookups/s {ls:.0}"),
-                Style::new().fg(t.dim),
-            )));
-        }
-    }
-
     f.render_widget(Paragraph::new(lines), inner);
 }

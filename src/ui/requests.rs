@@ -1,4 +1,4 @@
-//! Requests view: recent requests table with `/` text filter.
+//! RECENT REQUESTS (v2 row 3): full-width table with `/` text filter.
 
 use ratatui::{
     Frame,
@@ -35,7 +35,7 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let shown = app.filtered_requests().len();
     f.render_widget(
         widgets::panel(
-            format!("Requests — {shown} shown"),
+            format!("RECENT REQUESTS — {shown} shown"),
             Style::new().fg(t.panel),
             Style::new().fg(t.accent2),
         ),

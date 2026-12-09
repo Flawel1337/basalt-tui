@@ -277,10 +277,6 @@ async fn run(instances: Vec<(Instance, Option<String>)>, interval_secs: f64) -> 
                     }
                     match key.code {
                         KeyCode::Char('q') => break Ok(()),
-                        KeyCode::Char(c) if ('1'..='5').contains(&c) => {
-                            app.view = basalt_tui::state::View::ALL[(c as u8 - b'1') as usize];
-                            app.dirty = true;
-                        }
                         KeyCode::Tab => {
                             app.cycle_instance(1);
                             let _ = active_tx.send(app.active);
@@ -339,16 +335,23 @@ async fn run(instances: Vec<(Instance, Option<String>)>, interval_secs: f64) -> 
                             app.help = !app.help;
                             app.dirty = true;
                         }
-                        KeyCode::Char('/') if app.view == basalt_tui::state::View::Requests => {
+                        KeyCode::Char('l') => {
+                            app.logs_open = !app.logs_open;
+                            app.dirty = true;
+                        }
+                        KeyCode::Char('/') => {
                             app.filtering = true;
                             app.dirty = true;
                         }
-                        KeyCode::Char('a') if app.view == basalt_tui::state::View::Logs => {
-                            app.log_filter = basalt_tui::state::LogFilter::All;
-                            app.dirty = true;
-                        }
-                        KeyCode::Char('w') if app.view == basalt_tui::state::View::Logs => {
-                            app.log_filter = basalt_tui::state::LogFilter::Warnings;
+                        KeyCode::Char('w') if app.logs_open => {
+                            app.log_filter = match app.log_filter {
+                                basalt_tui::state::LogFilter::All => {
+                                    basalt_tui::state::LogFilter::Warnings
+                                }
+                                basalt_tui::state::LogFilter::Warnings => {
+                                    basalt_tui::state::LogFilter::All
+                                }
+                            };
                             app.dirty = true;
                         }
                         _ => {}
