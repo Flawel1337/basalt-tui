@@ -1,14 +1,16 @@
-//! LOGS tab: filter/status bar (current `/` filter text, `w`
-//! warnings-only state, buffered line count) above a severity-coloured
-//! stream (info / warn / error / debug / ok using the theme palette).
-//! The stream flexes and fills the band; newest last.
+//! LOGS tab per the mockup: a framed status bar (`.logbar` — filter
+//! text left, buffered count, warnings-only toggle right-aligned) above
+//! a framed severity-coloured stream (`.loglist`). Stream columns per
+//! `.logline`: dim timestamp | fixed severity field (severity colours)
+//! | message filling the rest (src folded in as a dim prefix, ellipsis
+//! at the edge). The stream flexes and fills the band; newest last.
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Block, Padding, Paragraph},
 };
 
 use crate::format;
@@ -16,9 +18,18 @@ use crate::state::{App, LogFilter};
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
+/// r12 mockup columns (`.logline`): 8-col dim timestamp + 1-col gap |
+/// 6-col fixed severity field (5-char labels like ERROR/DEBUG plus the
+/// gap) | message fills the remaining width.
+const TS_W: usize = 8;
+const SEV_W: usize = 6;
+/// Per-line inner padding inside the framed panels (`.logline`
+/// `padding:1px 14px` → 1 column each side).
+const PAD_H: u16 = 1;
+
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    // Status bar (fixed) + stream (flexes).
-    let bands = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).split(area);
+    // Bordered logbar (fixed height) + bordered stream panel (flexes).
+    let bands = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).split(area);
     render_status_bar(app, bands[0], f, t);
 
     let lines = app.filtered_log_lines();
@@ -30,55 +41,100 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         .and_then(|l| l.as_array())
         .map(|a| a.len())
         .unwrap_or(0);
+
+    // `.loglist`: 1px panel border + panel background per theme; lines
+    // inset by the per-line padding.
+    let panel = Block::bordered()
+        .border_style(Style::new().fg(t.panel))
+        .style(Style::new().bg(t.bg))
+        .padding(Padding::horizontal(PAD_H));
+    let inner = panel.inner(bands[1]);
+    f.render_widget(panel, bands[1]);
+
     if lines.is_empty() {
+        let placeholder = if buffered == 0 {
+            "No log lines (waiting for /api/logs...)".to_string()
+        } else {
+            format!("No lines match \u{2014} {buffered} buffered (adjust / filter or w)")
+        };
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                if buffered == 0 {
-                    "No log lines (waiting for /api/logs...)".to_string()
-                } else {
-                    format!("No lines match \u{2014} {buffered} buffered (adjust / filter or w)")
-                },
+                placeholder,
                 Style::new().fg(t.dim),
-            ))),
-            bands[1],
+            )))
+            .alignment(Alignment::Center),
+            inner,
         );
         return;
     }
-    // Newest last, oldest scrolled off the top; the stream fills the band.
-    let max = bands[1].height as usize;
+
+    // Newest last, oldest scrolled off the top; the stream fills the
+    // band. The message budget is the inner width minus the fixed
+    // columns (ts 8 + 1-col gap, sev field 6 incl. its gap).
+    let max = inner.height as usize;
     let start = lines.len().saturating_sub(max);
+    let msg_w = (inner.width as usize).saturating_sub(TS_W + 1 + SEV_W);
     let out: Vec<Line> = lines[start..]
         .iter()
-        .map(|l| {
-            let ts = l.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0);
-            let lvl = l.get("lvl").and_then(|x| x.as_str()).unwrap_or("info");
-            let src = l.get("src").and_then(|x| x.as_str()).unwrap_or("");
-            let msg = l.get("msg").and_then(|x| x.as_str()).unwrap_or("");
-            // Severity colours per the mockups: info fg, debug dim,
-            // ok good, warn warn-yellow, error bad-red.
-            let (lvl_text, lvl_style) = match lvl {
-                "warn" | "warning" => {
-                    ("WARN", Style::new().fg(t.warn).add_modifier(Modifier::BOLD))
-                }
-                "error" => ("ERROR", Style::new().fg(t.bad).add_modifier(Modifier::BOLD)),
-                "debug" => ("DEBUG", Style::new().fg(t.dim)),
-                "ok" | "success" => ("OK", Style::new().fg(t.good)),
-                _ => ("INFO", Style::new().fg(t.accent2)),
-            };
-            Line::from(vec![
-                Span::styled(format!("{} ", format::clock(ts)), Style::new().fg(t.dim)),
-                Span::styled(format!("{lvl_text:<5} "), lvl_style),
-                Span::styled(format!("{src:<4} "), Style::new().fg(t.dim)),
-                Span::styled(msg.to_string(), Style::new().fg(t.fg)),
-            ])
-        })
+        .map(|l| log_line(l, msg_w, t))
         .collect();
-    f.render_widget(Paragraph::new(out), bands[1]);
+    f.render_widget(Paragraph::new(out), inner);
 }
 
-/// Filter/status bar: current `/` filter text, buffered count, and the
-/// `w` warnings-only state. Dim base, accent key hints.
+/// One stream line per the mockup `.logline`: dim ts | fixed-width
+/// severity label (severity colours: info=accent2, warn=warn, error=bad,
+/// debug=dim, ok=good) | message with the `src` field folded in as a
+/// dim prefix, ellipsised to the remaining width.
+fn log_line(
+    l: &serde_json::Map<String, serde_json::Value>,
+    msg_w: usize,
+    t: &Theme,
+) -> Line<'static> {
+    let ts = l.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let lvl = l.get("lvl").and_then(|x| x.as_str()).unwrap_or("info");
+    let src = l.get("src").and_then(|x| x.as_str()).unwrap_or("");
+    let msg = l.get("msg").and_then(|x| x.as_str()).unwrap_or("");
+    // Severity colours per the mockup `.sev.*` classes; bold stands in
+    // for the mockup's 600-weight labels.
+    let (lvl_text, lvl_style) = match lvl {
+        "warn" | "warning" => ("WARN", Style::new().fg(t.warn).add_modifier(Modifier::BOLD)),
+        "error" => ("ERROR", Style::new().fg(t.bad).add_modifier(Modifier::BOLD)),
+        "debug" => ("DEBUG", Style::new().fg(t.dim)),
+        "ok" | "success" => ("OK", Style::new().fg(t.good)),
+        _ => ("INFO", Style::new().fg(t.accent2)),
+    };
+    // The mockup has no src column: fold it into the message as a dim
+    // prefix so the line stays the 3-column ts | sev | msg structure.
+    let prefix = if src.is_empty() {
+        String::new()
+    } else {
+        format!("[{src}] ")
+    };
+    let msg_budget = msg_w.saturating_sub(prefix.chars().count());
+    Line::from(vec![
+        Span::styled(
+            widgets::truncate_pad(&format::clock(ts), TS_W + 1),
+            Style::new().fg(t.dimmer),
+        ),
+        Span::styled(format!("{lvl_text:<SEV_W$}"), lvl_style),
+        Span::styled(prefix, Style::new().fg(t.dim)),
+        Span::styled(
+            widgets::truncate_pad(msg, msg_budget),
+            Style::new().fg(t.fg),
+        ),
+    ])
+}
+
+/// Filter/status bar per the mockup `.logbar`: framed panel, filter
+/// text left, buffered count, warnings-only toggle RIGHT-aligned.
 fn render_status_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+    let panel = Block::bordered()
+        .border_style(Style::new().fg(t.panel))
+        .style(Style::new().bg(t.bg))
+        .padding(Padding::horizontal(PAD_H));
+    let inner = panel.inner(area);
+    f.render_widget(panel, area);
+
     let buffered = app
         .active_instance()
         .logs
@@ -88,43 +144,50 @@ fn render_status_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         .map(|a| a.len())
         .unwrap_or(0);
     let filter_text = if app.filter.is_empty() {
-        "\u{2014}".to_string()
+        "\u{2014}"
     } else {
-        app.filter.clone()
+        &app.filter
     };
     let w_state = match app.log_filter {
         LogFilter::All => "off",
         LogFilter::Warnings => "on",
     };
-    let shown = app.filtered_log_lines().len();
+    // Right-anchored toggle (mockup `.tog { margin-left:auto }`): the
+    // toggle keeps the right edge; the buffered segment drops first
+    // when the bar is narrower than the full content.
+    let tog = format!("warnings-only: {w_state}");
+    let tog_style = if w_state == "on" {
+        Style::new().fg(t.warn)
+    } else {
+        Style::new().fg(t.dim)
+    };
+    let left = format!(
+        "filter: / {}  \u{00b7}  {buffered} lines buffered",
+        widgets::truncate_pad(filter_text, 16)
+    );
+    let avail = inner.width as usize;
+    let tog_w = tog.chars().count();
     let mut spans = vec![
-        Span::styled(" filter: ", Style::new().fg(t.dim)),
+        Span::styled("filter: ", Style::new().fg(t.dim)),
         Span::styled(
-            format!("/ {}", widgets::truncate_pad(&filter_text, 16)),
+            format!("/ {}", widgets::truncate_pad(filter_text, 16)),
             Style::new().fg(t.fg),
         ),
-        Span::styled(
-            format!(
-                "  \u{00b7}  {} buffered \u{00b7} {} shown  \u{00b7}  ",
-                buffered, shown
-            ),
-            Style::new().fg(t.dim),
-        ),
-        Span::styled("w ", Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
-        Span::styled(
-            format!("warnings-only: {w_state}"),
-            if w_state == "on" {
-                Style::new().fg(t.warn)
-            } else {
-                Style::new().fg(t.dim)
-            },
-        ),
     ];
-    // Graceful truncation: the buffered/shown segment drops first when
-    // the bar is narrower than the full content; filter + w state stay.
-    let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-    if total > area.width as usize {
-        spans.remove(2);
+    if left.chars().count() + tog_w <= avail {
+        spans.push(Span::styled(
+            format!("  \u{00b7}  {buffered} lines buffered"),
+            Style::new().fg(t.dim),
+        ));
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    let used = spans
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>();
+    spans.push(Span::styled(
+        " ".repeat(avail.saturating_sub(used + tog_w)),
+        Style::new(),
+    ));
+    spans.push(Span::styled(tog, tog_style));
+    f.render_widget(Paragraph::new(Line::from(spans)), inner);
 }
