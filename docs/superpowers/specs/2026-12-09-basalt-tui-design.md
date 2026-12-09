@@ -427,3 +427,30 @@ s1  idle    [██████████████████]  44.6%  ctx
 4. **Tests:** tier test updated (full grid at inner ~58-64 includes the 2-space
    gap: assert gap between pct band end and ctx label start == 2); alignment
    assertions unchanged.
+
+### v10 — slots fluid meter, lean right block (owner-picked direction B, 2026-12-09)
+
+Owner: bars can take more width; reserve a fixed amount on the right for the
+current/max tokens. Chosen option B.
+
+1. **Fluid meter:** the bracketed meter stretches from after the state column to
+   the right reservation: meter width = inner − 27 (left block sN 3 + state 8 =
+   11, plus 16 reserved right), minimum 10; surplus width always lands in the
+   meter.
+2. **Fixed right reservation (16):** 2-gap + `ctx` label (4) + value band (10,
+   right-aligned current/max e.g. `122K/262K`). The reservation never shifts.
+3. **Percent relocation:** the percent leaves row 1 and joins the stats line as
+   its second item (`draft 62.6% · 0.0% · VRAM … · look/s 0`), format unchanged.
+4. **Tiers:** inner < 37 drops the ctx column (meter = inner − 11, min 10); the
+   stats line stays indented to the meter start at every width. No fixed bar
+   width remains.
+5. **Tests:** meter width grows with inner (assert widths differ at inner 60 vs
+   100 and equal the inner − 27 formula, min 10); ctx band right-alignment and
+   reservation constancy across slots; pct present in stats line at all tiers.
+6. Wireframe at inner ~96:
+```
+s0  idle  [████████████████████████████████████████████████]  ctx    0/262K
+    draft 62.6% · 0.0% · VRAM 93.2% · PCIe 0.0% · RAM 6.8% · look/s 0
+s1  idle  [██████████████████████████████████████░░░░░░░░]  ctx  122K/262K
+    draft 59.3% · 46.5% · VRAM 97.1% · PCIe 0.0% · RAM 2.9% · look/s 0
+```
