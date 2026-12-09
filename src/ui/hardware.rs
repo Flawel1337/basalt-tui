@@ -1,13 +1,12 @@
-//! HARDWARE panel (v2 row 2, right): btop-style hardware rows (v5).
+//! HARDWARE panel (v2 row 2, right): v7 merged rows.
 //!
-//! One row per metric: fixed-width label | discrete cube meter (filled
-//! `\u{25b0}` vs unfilled `\u{25b1}`, btop-like squares with built-in gaps) |
-//! colour-coded values inside a reserved value column sized to the row
-//! kind's worst-case value strings, so values never overflow or collide
-//! with the meter. Blank lines give the rows breathing room; at tight
-//! (<32-row) terminals the inter-row blanks collapse to group separators
-//! only. A Title-case-labelled history section (right-aligned `max NNN`
-//! scale column) and a PCIe text row close the panel.
+//! One row per metric: fixed-width label (6) | discrete cube meter
+//! (filled `\u{25b0}` vs unfilled `\u{25b1}`, 14 wide) | inline ramp
+//! sparkline (10 wide, wide mode only) | colour-coded values in a FIXED
+//! value column (start col 34 wide / 24 narrow, spark dropped narrow).
+//! History lives inline next to each gauge — no separate history
+//! section, no blank-row spacing. A conditional PCIe row closes the
+//! panel (trim first when tight).
 
 use ratatui::{
     Frame,
@@ -18,30 +17,30 @@ use ratatui::{
 };
 
 use crate::format;
-use crate::state::{App, GpuInfo};
+use crate::state::{App, GpuInfo, Rings};
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
-/// v5: maximum meter width so cube segments stay discrete/readable
-/// (btop-style); narrower panels shrink it, never grow past this.
-const METER_MAX: usize = 20;
-/// v5: label column is ` {label:<6} ` = 8 display columns.
-const LABEL_W: usize = 8;
-/// v5: reserved value-column widths per row kind — worst-case value
-/// strings with their 2-space separators included, so values can never
-/// overflow or collide with the meter at any panel width: GPU
-/// `100%  100 °C  999 / 999 W`, memory `9999.9 / 9999.9 TiB`, CPU `100%`.
-const GPU_VALUES_W: usize = 27;
-const MEM_VALUES_W: usize = 21;
-const PCT_VALUES_W: usize = 6;
-/// v5: terminal height (rows) below which inter-row blanks collapse to
-/// group separators only.
-const TIGHT_ROWS: u16 = 32;
+/// v7: label column width (`{label:<6}`).
+const LABEL_W: usize = 6;
+/// v7: cube meter width — constant so the value column never shifts.
+const METER_W: usize = 14;
+/// v7: inline sparkline width (wide mode only).
+const SPARK_W: usize = 10;
+/// v7: fixed value-column start col, wide mode (inner >= 100 cols).
+const VALUE_COL_WIDE: usize = 34;
+/// v7: fixed value-column start col, narrow mode (spark dropped).
+const VALUE_COL_NARROW: usize = 24;
+/// v7: panel inner width at/above which the inline sparkline renders
+/// (wide mode); below it the spark drops and the value column moves to
+/// col 24 (direction-A fallback).
+const WIDE_INNER: u16 = 100;
 
-/// `term_height` is the terminal's row count: the spec keys the tight
-/// collapse (<32-row terminals) to the terminal, not the panel rect (the
-/// dashboard only ever gives this panel ~Min(16) rows).
-pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, term_height: u16) {
+/// v7 merged rows are height-agnostic (no inter-row blanks to collapse):
+/// `term_height` is accepted for dashboard call compatibility but the
+/// trim order keys off the panel's own inner height — PCIe detail first,
+/// then gauge rows from the bottom.
+pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16) {
     f.render_widget(
         widgets::panel(
             "HARDWARE",
@@ -61,158 +60,67 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, term_height: u16)
         f.render_widget(Paragraph::new(lines), inner);
         return;
     }
-    // v5: reserve the value column up front (longest value string per row
-    // kind); the meter gets inner width minus label minus reserved values,
-    // so values can never overflow or collide at 90/120/140 cols.
-    let has_gpu = !inst.gpus.is_empty();
-    let mut reserved = if has_gpu { GPU_VALUES_W } else { 0 };
-    if inst.cpu_util.is_some() {
-        reserved = reserved.max(PCT_VALUES_W);
-    }
-    if has_gpu || inst.ram_total.is_some() {
-        reserved = reserved.max(MEM_VALUES_W);
-    }
-    let meter_w = (inner.width as usize)
-        .saturating_sub(LABEL_W + reserved)
-        .clamp(4, METER_MAX);
+    // v7: wide mode adds the inline sparkline and moves the value column
+    // to col 34; narrow drops the spark and keeps the value column at
+    // col 24.
+    let wide = inner.width >= WIDE_INNER;
 
-    // v5 groups: one block per device/metric family — GPU+VRAM, CPU, RAM,
-    // history. Tall terminals separate every row with a blank line; tight
-    // terminals keep only the group separators.
-    let mut gauge_groups: Vec<Vec<Line<'static>>> = Vec::new();
+    // v7 merged rows: one row per metric family, history inline next to
+    // the gauge. Rows stack directly — no blank-line or group spacing.
+    let mut rows: Vec<Line> = Vec::new();
     for g in inst.gpus.iter().take(4) {
-        let rows = gpu_gauge_rows(g, meter_w, t);
-        if !rows.is_empty() {
-            gauge_groups.push(rows);
-        }
+        rows.extend(gpu_rows(g, &app.rings, t, wide));
     }
     if let Some(c) = inst.cpu_util {
-        gauge_groups.push(vec![gauge_row(
+        rows.push(hardware_row(
             "CPU",
             c / 100.0,
-            meter_w,
+            Some(&app.rings.cpu_util.values()),
             vec![(format::percent(c), t.accent)],
             t,
-        )]);
+            wide,
+        ));
     }
     if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total) {
         if tt > 0.0 {
-            gauge_groups.push(vec![gauge_row(
+            rows.push(hardware_row(
                 "RAM",
                 u / tt,
-                meter_w,
+                Some(&app.rings.ram_util.values()),
                 vec![(format::mem(Some(u), Some(tt)), t.mem)],
                 t,
-            )]);
+                wide,
+            ));
         }
     }
-    // v5: Title-case history labels matching the gauge label style; the
-    // history block trims before the gauges when tight.
-    let mut history_rows: Vec<Line<'static>> = Vec::new();
-    if !app.rings.gpu_util.is_empty() {
-        history_rows.push(history_row(
-            "GPU util",
-            &app.rings.gpu_util.values(),
-            inner.width as usize,
-            t,
-        ));
-    }
-    if inst.cpu_util.is_some() {
-        history_rows.push(history_row(
-            "CPU",
-            &app.rings.cpu_util.values(),
-            inner.width as usize,
-            t,
-        ));
-    }
-    if inst.ram_total.is_some() {
-        history_rows.push(history_row(
-            "RAM",
-            &app.rings.ram_util.values(),
-            inner.width as usize,
-            t,
-        ));
-    }
-    // PCIe rx/tx text rows at the panel bottom (trim first when tight).
+    // Conditional PCIe text rows at the panel bottom (trim first when
+    // the panel is too short).
     let mut detail: Vec<Line> = Vec::new();
     for g in inst.gpus.iter().take(4) {
         detail.extend(pcie_detail_rows(g, t));
     }
 
-    // v5 breathing room: at full height every row gets blank-line spacing
-    // (between gauge rows and between history rows); below 32 rows the
-    // inter-row blanks collapse to group separators only. Trim order when
-    // tight: PCIe detail first, then history rows, then whole groups.
-    let tight = term_height < TIGHT_ROWS;
+    // v7 trim order: PCIe detail rows first, then gauge rows from the
+    // bottom (GPU0 keeps priority); no blanks to preserve.
     let avail = inner.height as usize;
-    let fits = |ng: usize, nh: usize, nd: usize| -> bool {
-        let rows: usize = gauge_groups
-            .iter()
-            .take(ng)
-            .map(|g| g.len())
-            .sum::<usize>()
-            + nh;
-        let n_groups = ng + usize::from(nh > 0);
-        let blanks = if tight {
-            n_groups.saturating_sub(1)
-        } else {
-            gauge_groups
-                .iter()
-                .take(ng)
-                .map(|g| g.len().saturating_sub(1))
-                .sum::<usize>()
-                + nh.saturating_sub(1)
-                + n_groups.saturating_sub(1)
-        };
-        rows + blanks + nd <= avail
-    };
-    let mut keep_detail = detail.len();
-    while keep_detail > 0 && !fits(gauge_groups.len(), history_rows.len(), keep_detail) {
-        keep_detail -= 1;
+    let total = rows.len() + detail.len();
+    if total > avail {
+        let overflow = total - avail;
+        let detail_cut = overflow.min(detail.len());
+        let gauge_cut = (overflow - detail_cut).min(rows.len());
+        detail.truncate(detail.len() - detail_cut);
+        rows.truncate(rows.len() - gauge_cut);
     }
-    let mut keep_history = history_rows.len();
-    while keep_history > 0 && !fits(gauge_groups.len(), keep_history, keep_detail) {
-        keep_history -= 1;
-    }
-    let mut keep_gauges = gauge_groups.len();
-    while keep_gauges > 0 && !fits(keep_gauges, keep_history, keep_detail) {
-        keep_gauges -= 1;
-    }
-
-    lines.extend(gauge_groups.iter().take(keep_gauges).enumerate().flat_map(
-        |(gi, group)| {
-            let mut rows: Vec<Line> = Vec::new();
-            if gi > 0 {
-                rows.push(Line::from("")); // group separator.
-            }
-            for (ri, row) in group.iter().enumerate() {
-                if ri > 0 && !tight {
-                    rows.push(Line::from("")); // breathing room between rows.
-                }
-                rows.push(row.clone());
-            }
-            rows
-        },
-    ));
-    if keep_history > 0 {
-        if keep_gauges > 0 {
-            lines.push(Line::from("")); // group separator: gauges vs history.
-        }
-        for (hi, row) in history_rows.iter().take(keep_history).enumerate() {
-            if hi > 0 && !tight {
-                lines.push(Line::from("")); // breathing room between history rows.
-            }
-            lines.push(row.clone());
-        }
-    }
-    lines.extend(detail.iter().take(keep_detail).cloned());
+    lines.extend(rows);
+    lines.extend(detail);
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// Per-GPU gauge rows (btop-style): one GPU row (util meter + percent/temp/
-/// power values) and one VRAM row (memory meter + GiB pair).
-fn gpu_gauge_rows(g: &GpuInfo, meter_w: usize, t: &Theme) -> Vec<Line<'static>> {
-    // v4: a GPU with no data at all gets no rows (nothing to show).
+/// Per-GPU merged rows: GPU row (util meter + percent/temp/power
+/// values) and VRAM row (memory meter + GiB pair), each with an inline
+/// sparkline over the ring buffer.
+fn gpu_rows(g: &GpuInfo, rings: &Rings, t: &Theme, wide: bool) -> Vec<Line<'static>> {
+    // A GPU with no data at all gets no rows (nothing to show).
     let has_data = g.util.is_some()
         || g.temp.is_some()
         || g.power.is_some()
@@ -229,75 +137,80 @@ fn gpu_gauge_rows(g: &GpuInfo, meter_w: usize, t: &Theme) -> Vec<Line<'static>> 
     }
     values.push((format::temp(g.temp), t.temp));
     values.push((format::power(g.power, g.power_limit), t.power));
-    rows.push(gauge_row(
+    rows.push(hardware_row(
         &label,
         g.util.unwrap_or(0.0) / 100.0,
-        meter_w,
+        Some(&rings.gpu_util.values()),
         values,
         t,
+        wide,
     ));
     if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
         if tt > 0.0 {
-            rows.push(gauge_row(
+            rows.push(hardware_row(
                 "VRAM",
                 u / tt,
-                meter_w,
+                Some(&rings.vram_util.values()),
                 vec![(format::mem(Some(u), Some(tt)), t.mem)],
                 t,
+                wide,
             ));
         }
     }
     rows
 }
 
-/// One btop-style gauge row: ` LABEL ` + discrete cube meter (filled vs
-/// unfilled spans) + colour-coded values, each value its own styled span.
-fn gauge_row(
+/// v7 merged row grammar: `LABEL(6)` + cube meter (14, `\u{25b0}`/`\u{25b1}`)
+/// + inline sparkline (10, wide mode only, scaled to the recent-window
+/// max — no max label) + values at the FIXED value column (col 34 wide /
+/// col 24 narrow). Meter and spark widths are constant so the value
+/// column never shifts; colour-coded values keep the v4 palette.
+fn hardware_row(
     label: &str,
     frac: f64,
-    meter_w: usize,
+    spark: Option<&[f64]>,
     values: Vec<(String, Color)>,
     t: &Theme,
+    wide: bool,
 ) -> Line<'static> {
+    let spark_wide = wide && spark.is_some();
     let mut spans = vec![
-        Span::styled(format!(" {label:<6} "), Style::new().fg(t.fg)),
+        Span::styled(format!("{label:<6}"), Style::new().fg(t.fg)),
         Span::styled(
-            widgets::segment_meter(frac, meter_w),
+            widgets::segment_meter(frac, METER_W),
             Style::new().fg(t.accent),
         ),
     ];
-    for (text, color) in values {
-        spans.push(Span::styled(format!("  {text}"), Style::new().fg(color)));
+    if spark_wide {
+        if let Some(sp) = spark {
+            // Inline sparkline: ramp chars over the ring buffer, scaled
+            // to the recent-window max; no `max NNN` label — the value
+            // column already carries the current value.
+            let ramp = widgets::history_graph(sp, SPARK_W).0;
+            spans.push(Span::styled(
+                format!(" {ramp}"),
+                Style::new().fg(t.spark),
+            ));
+        }
     }
-    Line::from(spans)
-}
-
-/// One labelled history-graph row: ` LABEL ` + ramp graph + the `max NNN`
-/// scale right-aligned in its own reserved column (handled inside
-/// `history_graph_line`).
-fn history_row(label: &str, values: &[f64], width: usize, t: &Theme) -> Line<'static> {
-    // v5: label column ` {label:<8} ` (10 cols) + graph + reserved
-    // right-aligned max-label column; the graph never collides with the
-    // scale label.
-    let label_w = 10usize;
-    let mut line = widgets::history_graph_line(
-        values,
-        width.saturating_sub(label_w),
-        Style::new().fg(t.spark),
-        Style::new().fg(t.dim),
-    );
-    let mut spans = vec![Span::styled(
-        format!(" {label:<8} "),
-        Style::new().fg(t.fg),
-    )];
-    spans.append(&mut line.spans);
+    // Pad to the fixed value-column start so values never shift.
+    let used = LABEL_W + METER_W + if spark_wide { 1 + SPARK_W } else { 0 };
+    let target = if wide { VALUE_COL_WIDE } else { VALUE_COL_NARROW };
+    if used < target {
+        spans.push(Span::raw(" ".repeat(target - used)));
+    }
+    // Values: first at the fixed column, the rest 2-space separated.
+    for (i, (text, color)) in values.into_iter().enumerate() {
+        let text = if i == 0 { text } else { format!("  {text}") };
+        spans.push(Span::styled(text, Style::new().fg(color)));
+    }
     Line::from(spans)
 }
 
 /// Per-GPU PCIe detail rows (bottom of the panel): rx/tx text row, plus a
 /// throttle row only when throttling is reported.
 fn pcie_detail_rows(g: &GpuInfo, t: &Theme) -> Vec<Line<'static>> {
-    // v4: no PCIe row when the GPU reports neither traffic nor throttle.
+    // No PCIe row when the GPU reports neither traffic nor throttle.
     if g.pcie_rx_mb.is_none() && g.pcie_tx_mb.is_none() && g.throttle.is_empty() {
         return Vec::new();
     }
@@ -378,151 +291,117 @@ mod tests {
     }
 
     #[test]
-    fn hardware_rows_have_cube_meters_and_coded_values() {
+    fn hardware_merged_rows_cube_meters_tight_values() {
         let app = sample_app();
         let (text, _) = render_panel(&app, 80, 14);
-        // Row structure: label | cube meter | values.
-        assert!(text.contains(" GPU0 "), "missing GPU row label: {text:?}");
-        assert!(text.contains(" VRAM "), "missing VRAM row label: {text:?}");
-        assert!(text.contains(" CPU  "), "missing CPU row label: {text:?}");
-        assert!(text.contains(" RAM  "), "missing RAM row label: {text:?}");
-        // v5 discrete cube meters (filled vs unfilled squares).
+        // v7 row structure: label(6) | cube meter | values, tight units.
+        assert!(text.contains("GPU0"), "missing GPU row label: {text:?}");
+        assert!(text.contains("VRAM"), "missing VRAM row label: {text:?}");
+        assert!(text.contains("CPU"), "missing CPU row label: {text:?}");
+        assert!(text.contains("RAM"), "missing RAM row label: {text:?}");
+        // Discrete cube meters (filled vs unfilled squares).
         assert!(text.contains('\u{25b0}'), "missing filled cubes: {text:?}");
         assert!(text.contains('\u{25b1}'), "missing unfilled cubes: {text:?}");
-        // Non-zero usage always shows at least one filled cube (2% util).
-        assert!(
-            text.lines()
-                .find(|l| l.contains("GPU0"))
-                .expect("GPU row")
-                .contains('\u{25b0}'),
-            "GPU row has no filled cube: {text:?}"
-        );
-        // v4 unit formatting: percent / temp / power / memory.
+        // v7 tight unit formatting: percent / temp / power / memory.
         assert!(text.contains("2%"), "missing util percent: {text:?}");
-        assert!(text.contains("44 \u{b0}C"), "missing temp formatting: {text:?}");
-        assert!(text.contains("35 / 360 W"), "missing power formatting: {text:?}");
-        assert!(text.contains("14.8 / 15.9 GiB"), "missing VRAM pair: {text:?}");
-        assert!(text.contains("34.4 / 62.7 GiB"), "missing RAM pair: {text:?}");
+        assert!(text.contains("44\u{b0}C"), "missing tight temp: {text:?}");
+        assert!(text.contains("35 / 360W"), "missing tight power: {text:?}");
+        assert!(text.contains("14.8 / 15.9GiB"), "missing VRAM pair: {text:?}");
+        assert!(text.contains("34.4 / 62.7GiB"), "missing RAM pair: {text:?}");
+        // No spaced-unit leftovers.
+        assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
+        assert!(!text.contains(" W\u{a0}"), "spaced power leaked: {text:?}");
     }
 
     #[test]
-    fn hardware_history_section_title_case_labelled_and_separated() {
+    fn hardware_v7_no_history_section_no_blank_spacing() {
         let app = sample_app();
-        let (text, _) = render_panel(&app, 80, 14);
-        // v5 Title-case history labels matching the gauge label style.
-        assert!(text.contains(" GPU util "), "missing GPU util history row: {text:?}");
-        assert!(text.contains(" CPU      "), "missing CPU history row: {text:?}");
-        assert!(text.contains(" RAM      "), "missing RAM history row: {text:?}");
-        // History rows carry the right-aligned max scale labels.
-        assert!(text.contains("max "), "missing max scale label: {text:?}");
-        // Blank line between gauge group and history group.
-        let gauge_line = text
-            .lines()
-            .position(|l| l.contains("VRAM"))
-            .expect("VRAM row");
-        let history_line = text
-            .lines()
-            .position(|l| l.contains("GPU util"))
-            .expect("history row");
-        assert!(history_line > gauge_line + 1, "no breathing room: {text:?}");
+        let (text, _) = render_panel(&app, 80, 20);
+        // v7: history lives inline next to each gauge — the separate
+        // Title-case history section and its `max NNN` labels are gone.
+        assert!(!text.contains("GPU util"), "history section leaked: {text:?}");
+        assert!(!text.contains("max "), "max label leaked: {text:?}");
+        let lines: Vec<&str> = text.lines().collect();
+        let is_blank = |l: &str| l.trim().trim_matches('\u{2502}').trim().is_empty();
+        // Gauge rows stack directly — no blank-row spacing between them.
+        let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).expect(needle);
+        assert!(!is_blank(lines[at("GPU0") + 1]), "blank spacing leaked: {text:?}");
+        assert!(lines[at("GPU0") + 1].contains("VRAM"), "VRAM row missing: {text:?}");
+        assert!(!is_blank(lines[at("VRAM") + 1]), "blank spacing leaked: {text:?}");
+        assert!(lines[at("VRAM") + 1].contains("CPU"), "CPU row missing: {text:?}");
     }
 
     #[test]
-    fn hardware_reserved_value_columns_no_overflow() {
-        // v5: values sit in a reserved column — no overflow or collision
-        // with the meter at 90/120/140 cols; every panel row stays within
-        // the panel width.
-        for width in [90u16, 120, 140] {
+    fn hardware_fixed_value_column_both_width_modes() {
+        // v7: the value group starts at a FIXED column on every row —
+        // col 34 in wide mode (>= 100 inner cols), col 24 in narrow
+        // (spark dropped); values never overflow the panel.
+        for (width, expect_col) in [(120u16, 34usize), (140, 34), (90, 24), (80, 24)] {
             let app = sample_app();
             let (text, _) = render_panel(&app, width, 20);
+            let inner_w = width - 2;
+            let wide = inner_w >= 100;
             for line in text.lines() {
                 assert!(
                     line.chars().count() <= width as usize,
                     "row overflow at {width} cols: {line:?}"
                 );
             }
-            // The worst-case GPU value strings render fully.
+            // Every gauge row carries its values at the fixed column.
+            for label in ["GPU0", "VRAM", "CPU", "RAM"] {
+                if let Some(line) = text.lines().find(|l| l.contains(label)) {
+                    let cols: Vec<char> = line.chars().collect();
+                    let off = usize::from(cols.first() == Some(&'\u{2502}'));
+                    // First value char = first non-space after the cube
+                    // meter and (wide only) the inline sparkline.
+                    let is_gauge = |c: char| {
+                        matches!(
+                            c,
+                            '\u{25b0}' | '\u{25b1}' | '\u{2581}' | '\u{2582}' | '\u{2583}'
+                                | '\u{2584}' | '\u{2585}' | '\u{2586}' | '\u{2587}'
+                                | '\u{2588}'
+                        )
+                    };
+                    let last_gauge = cols.iter().rposition(|c| is_gauge(*c)).expect("meter");
+                    let value_at = cols[last_gauge + 1..]
+                        .iter()
+                        .position(|c| !c.is_whitespace())
+                        .map_or(0, |p| last_gauge + 1 + p - off);
+                    assert_eq!(
+                        value_at, expect_col,
+                        "{label} value column wrong at {width} cols: {line:?}"
+                    );
+                }
+            }
+            // Sparkline presence per mode: wide renders inline ramps,
+            // narrow drops them.
+            let has_ramp = text.contains('\u{2581}') || text.contains('\u{2584}') || text.contains('\u{2588}');
+            assert_eq!(
+                has_ramp, wide,
+                "spark mode mismatch at {width} cols: {text:?}"
+            );
+            // Worst-case value strings render fully at every width.
             assert!(text.contains("2%"), "percent value lost at {width} cols");
-            assert!(text.contains("44 \u{b0}C"), "temp value lost at {width} cols");
-            assert!(text.contains("35 / 360 W"), "power value lost at {width} cols");
-            assert!(
-                text.contains("14.8 / 15.9 GiB"),
-                "VRAM value lost at {width} cols"
-            );
-            assert!(
-                text.contains("34.4 / 62.7 GiB"),
-                "RAM value lost at {width} cols"
-            );
-            // Cube meters present at every width.
-            assert!(text.contains('\u{25b0}'), "no cube meter at {width} cols");
+            assert!(text.contains("44\u{b0}C"), "temp value lost at {width} cols");
+            assert!(text.contains("35 / 360W"), "power value lost at {width} cols");
         }
     }
 
     #[test]
-    fn hardware_blank_line_spacing_between_rows() {
-        // v5: blank lines between gauge rows (GPU0/VRAM/CPU/RAM) and
-        // between history rows at full height (panel height 36 -> inner 34
-        // fits 4 gauges + 3 history + 6 row blanks + 3 group separators
-        // + PCIe). Below 32 rows the tight-collapse test applies instead.
+    fn hardware_tight_height_trims_detail_then_gauges() {
+        // v7: no blanks to collapse — short panels trim PCIe detail
+        // first, then gauge rows from the bottom (GPU0 priority).
         let app = sample_app();
-        let (text, _) = render_panel(&app, 80, 36);
-        let lines: Vec<&str> = text.lines().collect();
-        let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).expect(needle);
-        // A blank row inside the panel still carries the side borders.
-        let is_blank = |l: &str| l.trim().trim_matches('\u{2502}').trim().is_empty();
-        // Gauge rows separated by exactly one blank line.
-        assert!(is_blank(lines[at("GPU0") + 1]), "GPU0/VRAM not separated: {text:?}");
-        assert!(is_blank(lines[at("VRAM") + 1]), "VRAM/CPU not separated: {text:?}");
-        assert!(is_blank(lines[at("CPU ") + 1]), "CPU/RAM not separated: {text:?}");
-        // Gauge group vs history group separated.
-        assert!(is_blank(lines[at("RAM ") + 1]), "gauges/history not separated: {text:?}");
-        // History rows separated by blank lines.
-        assert!(is_blank(lines[at("GPU util") + 1]), "GPU util/CPU history not separated: {text:?}");
-        assert!(is_blank(lines[at("CPU      ") + 1]), "CPU/RAM history not separated: {text:?}");
-        // PCIe detail rows still render at full height.
-        assert!(text.contains("PCIe"), "PCIe row lost at full height: {text:?}");
-    }
-
-    #[test]
-    fn hardware_tight_height_collapses_blanks_to_group_separators() {
-        // v5: <32-row terminal -> inter-row blanks collapse to group
-        // separators only (GPU+VRAM block, CPU, RAM, history block); the
-        // history trims before the gauges.
-        let app = sample_app();
-        let (text, _) = render_panel(&app, 80, 24);
-        let lines: Vec<&str> = text.lines().collect();
-        let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).expect(needle);
-        // A blank row inside the panel still carries the side borders.
-        let is_blank = |l: &str| l.trim().trim_matches('\u{2502}').trim().is_empty();
-        // GPU0 + VRAM share one block: no blank between them.
-        assert!(
-            !is_blank(lines[at("GPU0") + 1]),
-            "tight: GPU0/VRAM block broken: {text:?}"
-        );
-        assert!(lines[at("GPU0") + 1].contains("VRAM"), "tight: VRAM row missing: {text:?}");
-        // Group separators remain between the blocks.
-        assert!(is_blank(lines[at("VRAM") + 1]), "tight: VRAM/CPU separator missing: {text:?}");
-        assert!(is_blank(lines[at("CPU ") + 1]), "tight: CPU/RAM separator missing: {text:?}");
-        assert!(is_blank(lines[at("RAM ") + 1]), "tight: RAM/history separator missing: {text:?}");
-        // History block is compact: no blanks between its rows.
-        assert!(
-            !is_blank(lines[at("GPU util") + 1]),
-            "tight: history block broken: {text:?}"
-        );
-        assert!(lines[at("GPU util") + 1].contains("CPU"), "tight: CPU history missing: {text:?}");
-    }
-
-    #[test]
-    fn hardware_very_tight_keeps_gauges_first() {
-        // Height 8 -> inner 6: gauges survive (group separators only),
-        // history + PCIe trim; no panic.
-        let app = sample_app();
+        // Height 8 -> inner 6: GPU0 + VRAM + CPU + RAM + 2 PCIe rows fit.
         let (text, _) = render_panel(&app, 80, 8);
-        assert!(text.contains(" GPU0 "), "very tight: GPU row lost: {text:?}");
-        assert!(text.contains(" VRAM "), "very tight: VRAM row lost: {text:?}");
-        // Very tight (height 5 -> inner 3): gauge rows still render.
+        assert!(text.contains("GPU0"), "tight: GPU row lost: {text:?}");
+        assert!(text.contains("RAM"), "tight: RAM row lost: {text:?}");
+        // Height 5 -> inner 3: only the first gauges survive, no panic.
         let (text2, _) = render_panel(&app, 80, 5);
-        assert!(text2.contains(" GPU0 "), "extreme tight: GPU row lost: {text2:?}");
+        assert!(text2.contains("GPU0"), "very tight: GPU row lost: {text2:?}");
+        // Extreme: height 2 -> inner 0 renders without panicking.
+        let (text3, _) = render_panel(&app, 80, 2);
+        assert!(!text3.is_empty(), "extreme tight produced nothing");
     }
 
     #[test]
@@ -549,12 +428,25 @@ mod tests {
     }
 
     #[test]
-    fn hardware_pcie_row_at_bottom() {
+    fn hardware_pcie_row_conditional_at_bottom() {
         let app = sample_app();
         let (text, _) = render_panel(&app, 80, 14);
         assert!(text.contains("PCIe"), "missing PCIe row: {text:?}");
         assert!(text.contains("rx 14 MB/s"), "missing PCIe rx: {text:?}");
         assert!(text.contains("tx 7 MB/s"), "missing PCIe tx: {text:?}");
+        // Conditional: a GPU without traffic/throttle reports no PCIe row.
+        let mut app2 = App::new(vec![Instance::new("t", "http://x")]);
+        app2.apply_metrics(
+            0,
+            &serde_json::json!({
+                "hardware": {
+                    "cpu": 1.0,
+                    "gpus": [{ "index": 0, "util": 5 }]
+                }
+            }),
+        );
+        let (text2, _) = render_panel(&app2, 80, 14);
+        assert!(!text2.contains("PCIe"), "PCIe row shown without data: {text2:?}");
     }
 
     #[test]

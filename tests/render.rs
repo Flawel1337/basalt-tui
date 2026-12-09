@@ -419,11 +419,11 @@ fn hero_tiles_render_history_graphs() {
     );
 }
 
-/// v5: hardware panel renders btop-style cube-meter gauge rows plus a
-/// Title-case-labelled history section (GPU util / CPU / RAM) with
-/// right-aligned max scale labels; no value overflow at 90/120/140 cols.
+/// v7: hardware panel renders merged rows — cube-meter gauges with
+/// tight-unit values at the fixed column; history lives inline (no
+/// separate history section, no `max` labels).
 #[test]
-fn hardware_panel_renders_cube_meters_and_title_case_history() {
+fn hardware_panel_renders_merged_rows_v7() {
     let mut app = populated_app();
     for i in 0..30 {
         app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
@@ -433,20 +433,22 @@ fn hardware_panel_renders_cube_meters_and_title_case_history() {
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("CPU"), "cpu gauge/row missing");
     assert!(text.contains("RAM"), "ram gauge/row missing");
-    // v5: Title-case history labels.
-    assert!(text.contains("GPU util"), "gpu history row missing");
-    // History rows carry max labels for the rings.
-    assert!(text.contains("max 65"), "cpu history max label missing");
-    assert!(text.contains("max 62"), "ram history max label missing");
+    // v7: the separate history section is gone (the max-label rule is
+    // scoped to the hardware panel — covered by the in-module test;
+    // hero tiles keep their own scale labels).
+    assert!(!text.contains("GPU util"), "history section leaked: v7");
     // Gauges use the filled-vs-unfilled cube pattern.
     assert!(text.contains('\u{25b0}') && text.contains('\u{25b1}'), "cube meters missing");
+    // Tight units on the merged-row values.
+    assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
+    assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
 }
 
-/// v5: reserved value columns — hardware values never overflow the panel
-/// at 90/120/140 cols (worst-case value strings fit in the reserved
-/// column; every row stays within the panel width).
+/// v7: fixed value columns — hardware values never overflow the panel
+/// at 90/120/140 cols (worst-case value strings fit; every row stays
+/// within the panel width; tight units).
 #[test]
-fn hardware_reserved_value_columns_no_overflow_dashboard() {
+fn hardware_fixed_value_columns_no_overflow_dashboard() {
     let mut app = populated_app();
     for i in 0..30 {
         app.rings.gpu_util.push(5.0 + (i % 9) as f64 * 3.0);
@@ -467,16 +469,129 @@ fn hardware_reserved_value_columns_no_overflow_dashboard() {
         assert!(text.contains("HARDWARE"), "hardware panel missing at {width} cols");
         // Cube meters + values render at every width.
         assert!(text.contains('\u{25b0}'), "cube meters missing at {width} cols");
-        // Worst-case value strings render fully at every width.
+        // Worst-case value strings render fully at every width (tight units).
         assert!(text.contains("87%"), "util percent lost at {width} cols");
-        assert!(text.contains("64 \u{b0}C"), "temp value lost at {width} cols");
-        assert!(text.contains("320 / 400 W"), "power value lost at {width} cols");
-        // History labels: at 90 cols SLOTS|HARDWARE stack (panel halved,
-        // history trims first by design); side-by-side keeps them.
-        if width >= 100 {
-            assert!(text.contains("GPU util"), "history labels missing at {width} cols");
+        assert!(text.contains("64\u{b0}C"), "temp value lost at {width} cols");
+        assert!(text.contains("320 / 400W"), "power value lost at {width} cols");
+        // v7: merged rows stack without blank spacing at every width.
+        assert!(text.contains("VRAM"), "VRAM row lost at {width} cols");
+    }
+}
+
+/// v7: render only the HARDWARE panel (full-area) into a TestBackend.
+fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
+    term
+        .draw(|f| {
+            let area = ratatui::layout::Rect::new(0, 0, width, height);
+            ui::hardware::render(app, area, f, &ui::theme::theme(0), height);
+        })
+        .expect("draw");
+    term.backend().buffer().clone()
+}
+
+/// v7: column of the first value char in a hardware row, measured from
+/// the panel's inner content (leading `\u{2502}` border excluded): the
+/// first non-space char after the cube meter / sparkline region.
+fn value_column_start(line: &str) -> usize {
+    let is_gauge = |c: char| {
+        matches!(
+            c,
+            '\u{25b0}' | '\u{25b1}' | '\u{2581}' | '\u{2582}' | '\u{2583}' | '\u{2584}'
+                | '\u{2585}' | '\u{2586}' | '\u{2587}' | '\u{2588}'
+        )
+    };
+    let cols: Vec<char> = line.chars().collect();
+    let off = usize::from(cols.first() == Some(&'\u{2502}'));
+    match cols.iter().rposition(|c| is_gauge(*c)) {
+        None => 0,
+        Some(i) => cols[i + 1..]
+            .iter()
+            .position(|c| !c.is_whitespace())
+            .map_or(off, |p| i + 1 + p - off),
+    }
+}
+
+/// v7: true when the line carries an inline sparkline — >= 3
+/// consecutive ramp chars (fine-grained lower blocks).
+fn has_ramp(line: &str) -> bool {
+    let ramp = |c: char| {
+        matches!(
+            c,
+            '\u{2581}' | '\u{2582}' | '\u{2583}' | '\u{2584}' | '\u{2585}' | '\u{2586}'
+                | '\u{2587}' | '\u{2588}'
+        )
+    };
+    let mut run = 0;
+    for c in line.chars() {
+        if ramp(c) {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            run = 0;
         }
     }
+    false
+}
+
+/// v7: merged hardware rows — label(6) + cube meter(14) + inline
+/// sparkline(10) + values at a FIXED column (col 34) in wide mode
+/// (inner >= 100 cols).
+#[test]
+fn hardware_merged_rows_fixed_value_column() {
+    let buf = render_hardware(120, 8, &populated_app());
+    let lines = buf_rows(&buf, 120);
+    for label in ["GPU0", "VRAM", "CPU", "RAM"] {
+        let row = lines
+            .iter()
+            .find(|l| l.contains(label))
+            .unwrap_or_else(|| panic!("{label} row missing"));
+        assert!(
+            row.contains('\u{25b0}') && row.contains('\u{25b1}'),
+            "{label} cube meter missing: {row:?}"
+        );
+        assert!(has_ramp(row), "{label} inline sparkline missing: {row:?}");
+        assert_eq!(
+            value_column_start(row),
+            34,
+            "{label} value column must start at col 34: {row:?}"
+        );
+    }
+    // Tight units on the merged rows: no space value-unit.
+    let text = buf_text(&buf);
+    assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
+    assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
+    assert!(text.contains("58.6 / 78.1KiB"), "tight mem pair missing: {text:?}");
+    assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
+    assert!(!text.contains(" W\n"), "spaced power leaked: {text:?}");
+}
+
+/// v7: narrow mode (< 100 inner cols) drops the inline sparkline and
+/// moves the fixed value column to col 24.
+#[test]
+fn hardware_narrow_drops_spark() {
+    let buf = render_hardware(90, 8, &populated_app());
+    let lines = buf_rows(&buf, 90);
+    let row = lines
+        .iter()
+        .find(|l| l.contains("GPU0"))
+        .expect("GPU0 row missing");
+    assert!(
+        !has_ramp(row),
+        "sparkline must drop below 100 inner cols: {row:?}"
+    );
+    assert_eq!(
+        value_column_start(row),
+        24,
+        "narrow value column must start at col 24: {row:?}"
+    );
+    // The cube meter still renders in narrow mode.
+    assert!(
+        row.contains('\u{25b0}') || row.contains('\u{25b1}'),
+        "cube meter missing in narrow mode: {row:?}"
+    );
 }
 
 /// v3: `map_glyphs = "blocks"` falls back to the v2 tier symbols and the

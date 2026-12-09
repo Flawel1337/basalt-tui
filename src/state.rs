@@ -232,6 +232,8 @@ pub struct Rings {
     pub gpu_temp: Ring<f64>,
     pub gpu_power: Ring<f64>,
     pub gpu_util: Ring<f64>,
+    /// v7: VRAM utilization history (percent), feeds the VRAM merged-row sparkline.
+    pub vram_util: Ring<f64>,
     pub cpu_util: Ring<f64>,
     /// v3: RAM utilization history (percent), feeds the RAM history graph.
     pub ram_util: Ring<f64>,
@@ -259,6 +261,12 @@ impl Rings {
             }
             if let Some(x) = g.util {
                 self.gpu_util.push(x);
+            }
+            // v7: VRAM utilization sample for the merged-row sparkline.
+            if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total) {
+                if tt > 0.0 {
+                    self.vram_util.push(u / tt * 100.0);
+                }
             }
         }
         if let Some(x) = m.cpu_util {
