@@ -1,6 +1,10 @@
-//! EXPERTS MAP (r10 calm grey field + accent states): full-width row
-//! below the CPU/Memory panels of the Hardware tab. TUI mirror of the
-//! web dashboard's hex expert map.
+//! EXPERTS MAP (r10 calm grey field + accent states, r11 mockup head):
+//! full-width row below the CPU/Memory panels of the Hardware tab.
+//! TUI mirror of the web dashboard's hex expert map. r11 adds the
+//! mockup head-sub — `{resident} / {total} resident · {pct}% · looked
+//! up {age}` — as the first inner row under the `Experts in VRAM`
+//! panel title (unreported slots degrade to `n/a`, the line never
+//! drops); the mosaic budget grew by that one row.
 //!
 //! r10 calms the mosaic per owner directive — no orange block
 //! backgrounds anywhere:
@@ -43,7 +47,8 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use crate::state::App;
+use crate::format;
+use crate::state::{App, Instance};
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
 
@@ -52,17 +57,43 @@ use crate::ui::widgets;
 pub const LEGEND_MIN_INNER: u16 = 60;
 
 /// v11: experts-map grid rows adapt to the panel zone height (min 3, max 8).
-/// The zone budgets `rows + inline legend strip (when wide) + caption +
-/// borders`, so the grid takes every zone row beyond the caption line and
-/// the legend strip, clamped to 3..=8 so very short/tall terminals stay
-/// readable.
+/// The zone budgets the r11 head-sub, the inline legend strip (when wide),
+/// the caption and borders, so the grid takes every zone row beyond those,
+/// clamped to 3..=8 so very short/tall terminals stay readable.
 pub fn map_grid_rows(area_height: u16, inner_width: u16) -> usize {
     let legend = if inner_width >= LEGEND_MIN_INNER {
         1
     } else {
         0
     };
-    (area_height.saturating_sub(3 + legend) as usize).clamp(3, 8)
+    (area_height.saturating_sub(4 + legend) as usize).clamp(3, 8)
+}
+
+/// r11: experts head-sub — `{resident} / {total} resident · {pct}% ·
+/// looked up {age}` (mockup `.hw-sub`): resident/total come from the
+/// engine expert counters, the age from the last successful `/metrics`
+/// apply. Unreported slots degrade to `n/a` so the line never drops.
+fn head_sub_line(inst: &Instance, t: &Theme) -> Line<'static> {
+    let resident = inst
+        .expert_resident
+        .map(|x| x.to_string())
+        .unwrap_or_else(|| "n/a".into());
+    let total = inst
+        .expert_total
+        .map(|x| x.to_string())
+        .unwrap_or_else(|| "n/a".into());
+    let pct = match (inst.expert_resident, inst.expert_total) {
+        (Some(r), Some(tt)) if tt > 0 => format::pct(r as f64 / tt as f64),
+        _ => "n/a".into(),
+    };
+    let age = inst
+        .metrics_at
+        .map(|at| format::duration(at.elapsed().as_secs_f64()))
+        .unwrap_or_else(|| "n/a".into());
+    Line::from(Span::styled(
+        format!("{resident} / {total} resident \u{00b7} {pct} \u{00b7} looked up {age} ago"),
+        Style::new().fg(t.dim),
+    ))
 }
 
 /// r10: grey-ramp amounts for the calm inactive field — three shades of
@@ -191,7 +222,7 @@ fn caption_line(
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     f.render_widget(
         widgets::panel(
-            "EXPERTS MAP",
+            "Experts in VRAM",
             Style::new().fg(t.panel),
             Style::new().fg(t.accent),
         ),
@@ -206,7 +237,8 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // v11: grid rows adapt to the zone height (min 3, max 8).
     let rows = map_grid_rows(area.height, inner.width);
 
-    let mut lines: Vec<Line> = Vec::new();
+    // r11: head-sub first (mockup `.hw-sub`), in both data branches.
+    let mut lines: Vec<Line> = vec![head_sub_line(app.active_instance(), t)];
     let Some(m) = app.active_instance().experts_map.as_ref() else {
         // Empty: caption-only, no panic (v11). Legend strip if wide.
         if legend_strip {

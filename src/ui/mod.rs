@@ -82,14 +82,16 @@ fn render_content(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
         View::Requests => requests::render(app, area, f, t),
         View::Slots => slots::render(app, area, f, t),
         View::Hardware => {
-            // Hardware tab: full-width GPU panel (flexes), CPU + Memory
-            // side panels (1-col gutter), experts mosaic below. The
-            // mosaic floor (7) keeps border + legend + caption + a
-            // 3-row grid; the side panels fit their content rows.
-            let map_h = (area.height / 3).clamp(7, 12).min((area.height / 2).max(4));
+            // Hardware tab (r11 mockup composition): full-width GPU
+            // panel (flexes), CPU + Memory side panels (1-col gutter),
+            // experts mosaic below. The side band fits the tallest side
+            // panel (Memory: head + sub + used/swap meters + stats = 7
+            // inner rows); the mosaic floor (8) keeps border + head-sub
+            // + legend + caption + a 3-row grid.
+            let map_h = (area.height / 3).clamp(8, 12).min((area.height / 2).max(4));
             let split = Layout::vertical([
                 Constraint::Min(0),
-                Constraint::Length(5),
+                Constraint::Length(9),
                 Constraint::Length(map_h),
             ])
             .split(area);
