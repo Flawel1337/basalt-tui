@@ -1231,12 +1231,13 @@ fn experts_map_v11_heat_emergency_legend() {
     // v12: 2-3 dim-range shade steps across calm-field cells.
     let shades = distinct_dim_shades(&buf);
     assert!(shades >= 2, "expected >=2 shade steps, got {shades}");
-    // Inverted ember tiles: bg = ember, fg = ember_fg (dark), inverted.
+    // v14 warm-tint tiles: bg = tint_of(bg, ember, 0.30), fg = full ember.
     let ember_styles = ember_cell_styles(&buf);
     assert!(!ember_styles.is_empty(), "no ember tiles rendered");
+    let tint = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
     for (fg, bg) in &ember_styles {
-        assert_eq!(*bg, t.ember, "ember tile bg != ember");
-        assert_eq!(*fg, t.ember_fg, "ember tile fg != ember_fg");
+        assert_eq!(*bg, tint, "ember tile bg != warm tint");
+        assert_eq!(*fg, t.ember, "ember tile fg != full ember");
         assert_ne!(*fg, *bg, "ember tile not inverted (fg == bg)");
     }
     // Wide (inner 118 >= 60): standalone inline legend strip line.
@@ -1455,13 +1456,14 @@ fn experts_map_dark_field() {
         distinct_dim_shades(&buf) >= 2,
         "field lacks >=2 dim fg shade steps"
     );
-    // Ember gate unchanged: inverted tiles keep ember bg + dark fg.
+    // v14: hot tiles carry the warm tint bg + full ember fg.
     let t = basalt_tui::ui::theme::theme(app.theme_idx);
     let ember = ember_cell_styles(&buf);
     assert!(!ember.is_empty(), "ember tiles missing");
+    let tint = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
     for (fg, bg) in &ember {
-        assert_eq!(*bg, t.ember, "ember tile bg != ember");
-        assert_eq!(*fg, t.ember_fg, "ember tile fg != ember_fg");
+        assert_eq!(*bg, tint, "ember tile bg != warm tint");
+        assert_eq!(*fg, t.ember, "ember tile fg != full ember");
     }
 }
 
@@ -1593,4 +1595,22 @@ fn experts_map_tint_of_blend() {
         tint_of(Color::Rgb(0, 0, 0), Color::Rgb(1, 1, 1), 0.5),
         Color::Rgb(1, 1, 1) // 0.5 -> 1 (round half away handled by .round())
     );
+}
+
+/// v14: hot tiles render a dimmed warm tint background (ember blended
+/// 30% toward theme bg) with the FULL bright ember glyph — no solid
+/// ember slab.
+#[test]
+fn experts_map_v14_warm_tint_hot_tiles() {
+    let app = experts_fixture_skewed_routed();
+    let t = basalt_tui::ui::theme::theme(app.theme_idx);
+    let buf = render_experts_panel(120, 12, &app);
+    let expected_bg = basalt_tui::ui::experts_map::tint_of(t.bg, t.ember, 0.30);
+    let ember_styles = ember_cell_styles(&buf);
+    assert!(!ember_styles.is_empty(), "no hot tiles rendered");
+    for (fg, bg) in &ember_styles {
+        assert_eq!(*bg, expected_bg, "hot tile bg != warm tint");
+        assert_eq!(*fg, t.ember, "hot tile fg != full ember");
+        assert_ne!(*fg, *bg, "hot tile not inverted (fg == bg)");
+    }
 }

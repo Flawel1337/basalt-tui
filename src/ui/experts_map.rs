@@ -3,11 +3,11 @@
 //! dashboard's hex expert map.
 //!
 //! v12 calms the v11 inverted-ember mosaic:
-//! - Selective ember: inverted ember tiles (ember background, dark
-//!   `ember_fg` foreground hex glyph) ONLY when `recent < 1.0s` AND the
-//!   expert's window-routed is in the top decile of the current sample —
-//!   the decile threshold is computed per poll from the routed array, so
-//!   "hot" means hot, not "touched at all".
+//! v14 warm tint: hot tiles (recent < 1.0s AND routed top decile) paint
+//! a dimmed warm-tint background (ember blended 30% toward theme bg via
+//! `tint_of`) with the FULL bright ember hex glyph — subtle fill, no
+//! solid orange slab. The decile threshold is computed per poll from
+//! the routed array, so "hot" means hot, not "touched at all".
 //! - Calm field: all other cells render a dim single muted shade per tier
 //!   (no background fills); routed activity shows as 3 subtle glyph-shade
 //!   steps (dim → mid) by routed quantile within the dim range.
@@ -267,8 +267,10 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 // stays in the dim calm field.
                 let hot = recent < 1.0 && routed >= decile;
                 let style = if hot {
-                    // Inverted ember tile — ember bg, dark fg glyph.
-                    Style::new().bg(t.ember).fg(t.ember_fg)
+                    // v14: warm tint — dimmed ember (30% toward theme bg)
+                    // as the tile background, FULL bright ember glyph on
+                    // top. No solid ember slab.
+                    Style::new().bg(tint_of(t.bg, t.ember, 0.30)).fg(t.ember)
                 } else {
                     // Calm field: dim single muted shade per tier, 3 subtle
                     // routed-quantile steps within the dim range, no bg.
