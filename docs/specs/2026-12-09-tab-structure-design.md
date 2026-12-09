@@ -251,3 +251,25 @@ which fields actually exist; parse whatever the engine reports into state
 use placeholders ("—"/"n/a") for unreported ones so rows never drop (same
 discipline as r8/r9). Keep r10's approved elements (calm-grey mosaic,
 badge-free tab bar).
+
+## r12 logs-tab amendment (2026-12-09 — owner: let's do the logs tab)
+
+Owner directive: the Logs tab needs a border and alignment based on the
+mockup.
+
+**Mockup composition to match (logs.html + style.css `.loglist`/`.logline`):**
+- The log stream is a BORDERED panel (1px line border + panel background),
+  not a bare stream — the current implementation has no border.
+- Aligned columns per `.logline`: fixed timestamp column (dim) | fixed
+  severity column (fixed char width; severity colors: info=accent2,
+  warn=warn, error=bad, debug=dim, ok=good) | message filling the rest
+  (ellipsis at the edge). Per-line inner padding; subtle zebra striping on
+  even rows is optional.
+- Filter/status bar (logbar) per the mockup: filter text left, buffered
+  count, warnings-only toggle RIGHT-aligned.
+- The current extra `src` column is not in the mockup — fold the source
+  into the message (dim prefix) to match the 3-column structure.
+
+**Rules:** keep the existing filter/warnings-only behavior + severity
+colors; the stream flexes and fills the band (newest last); chrome and the
+approved Requests/Slots/Hardware work stay untouched.
