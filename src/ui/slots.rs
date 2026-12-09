@@ -1,9 +1,10 @@
 //! SLOTS tab: compact, content-sized slot cards in a grid that adapts to
-//! the live slot count, stacked at the top of the band above a fixed
-//! "Slot summary" panel; whitespace breathes below (no vertical
-//! stretching). Every card has a FIXED 4-row structure — all fields
-//! always render, with placeholders ("—", "idle", "0") when a value is
-//! absent, so the layout never shifts between polls.
+//! the live slot count, anchored at the TOP of the band; the fixed
+//! "Slot summary" panel is anchored at the BOTTOM of the band with
+//! flexible whitespace between (no vertical stretching). Every card has
+//! a FIXED 4-row structure — all fields always render, with
+//! placeholders ("—", "idle", "0") when a value is absent, so the layout
+//! never shifts between polls.
 
 use ratatui::{
     Frame,
@@ -37,9 +38,9 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().take(8).collect())
         .unwrap_or_default();
-    // Grid band + summary band stack at the TOP of the area with fixed
-    // heights; the trailing Min(0) band stays empty whitespace so cards
-    // never stretch to fill the terminal.
+    // Grid band anchored at the top, a flexible Min(0) whitespace band in
+    // the middle, and the summary panel anchored at the band BOTTOM —
+    // cards never stretch to fill the terminal.
     let n = slots.len();
     let rows = if n == 0 {
         1
@@ -49,9 +50,8 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let grid_h = (rows as u16) * CARD_H + ((rows - 1) as u16) * GUTTER;
     let bands = Layout::vertical([
         Constraint::Length(grid_h),
-        Constraint::Length(GUTTER),
-        Constraint::Length(SUMMARY_H),
         Constraint::Min(0),
+        Constraint::Length(SUMMARY_H),
     ])
     .split(area);
     if n == 0 {

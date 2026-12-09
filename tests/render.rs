@@ -1755,31 +1755,27 @@ fn slots_empty_state_renders() {
 #[test]
 fn slots_cards_compact_not_stretched() {
     let rows = buf_rows(&render_slots(100, 30, &two_slot_fixture()), 100);
-    // Grid band: card borders occupy rows 0..=5 (CARD_H = 6), then a
-    // 1-row gutter; the summary panel title sits at row 7.
+    // r9: grid band anchored at the top — card borders occupy rows 0..=5
+    // (CARD_H = 6); flexible whitespace in the middle; the summary panel
+    // anchored at the band BOTTOM (title at height - SUMMARY_H = row 25).
     assert_eq!(find_row(&rows, "slot-0").unwrap(), 0, "card title row");
     assert_eq!(
         find_row(&rows, "Slot summary").unwrap(),
-        7,
-        "summary band position"
+        25,
+        "summary bottom-anchored at band bottom"
     );
-    // Row 5 is the card bottom border, row 6 the empty gutter.
+    // Row 5 is the card bottom border.
     assert!(
         rows[5].contains('\u{2514}'),
         "card bottom border missing: {:?}",
         rows[5]
     );
-    assert!(
-        rows[6].trim().is_empty(),
-        "gutter row should be empty: {:?}",
-        rows[6]
-    );
-    // Everything below the summary panel is whitespace — cards do NOT
-    // stretch to fill the terminal.
-    for (y, row) in rows.iter().enumerate().skip(12) {
+    // Everything between the grid and the summary is flexible whitespace
+    // — cards do NOT stretch to fill the terminal.
+    for (y, row) in rows.iter().enumerate().skip(6).take(19) {
         assert!(
             row.trim().is_empty(),
-            "row {y} should be whitespace below the summary: {row:?}"
+            "row {y} should be whitespace between grid and summary: {row:?}"
         );
     }
 }
@@ -1812,12 +1808,13 @@ fn slots_fixed_rows_regardless_of_data() {
         text.contains("experts \u{2014}"),
         "missing experts placeholder: {text:?}"
     );
-    // Same geometry as a populated 2-slot render: grid band 6 rows +
-    // gutter, summary title at row 7 — data presence never shifts layout.
+    // Same geometry as a populated 2-slot render: grid band 6 rows at the
+    // top, summary bottom-anchored (title at row 11) — data presence
+    // never shifts layout.
     assert_eq!(find_row(&bare, "slot-7").unwrap(), 0, "bare card title row");
     assert_eq!(
         find_row(&bare, "Slot summary").unwrap(),
-        7,
+        11,
         "bare summary position"
     );
     let populated = buf_rows(&render_slots(100, 16, &two_slot_fixture()), 100);
@@ -1841,8 +1838,8 @@ fn slots_grid_wraps_at_eight_slots() {
     );
     assert_eq!(
         find_row(&rows, "Slot summary").unwrap(),
-        14,
-        "summary below two card rows"
+        25,
+        "summary bottom-anchored below two card rows"
     );
 }
 
@@ -1892,6 +1889,30 @@ fn slots_status_pill_flush_right_length_stable() {
         flush(&long),
         "pill position must not shift with status-text length"
     );
+}
+
+/// r9 fix 2: the summary panel is sticky at the BOTTOM of the content
+/// band — grid at the top, flexible whitespace in the middle, summary
+/// anchored at the band bottom (at any band height).
+#[test]
+fn slots_summary_bottom_anchored() {
+    for (width, height) in [(100u16, 16u16), (100, 30), (140, 40)] {
+        let rows = buf_rows(&render_slots(width, height, &two_slot_fixture()), width);
+        // Grid anchored at the top ...
+        assert_eq!(
+            find_row(&rows, "slot-0").unwrap(),
+            0,
+            "{width}x{height}: grid must anchor at the band top"
+        );
+        // ... and the summary title sits at height - SUMMARY_H (bottom).
+        let summary = find_row(&rows, "Slot summary")
+            .unwrap_or_else(|| panic!("{width}x{height}: summary panel missing"));
+        assert_eq!(
+            summary,
+            height as usize - 5,
+            "{width}x{height}: summary must anchor at the band bottom"
+        );
+    }
 }
 
 // ======================================================================
