@@ -178,14 +178,14 @@ fn draw_renders_hero_tabbar_and_active_content() {
         let text = buf_text(&render(&app, 100, 30));
         // Pinned hero: all four tiles on every tab.
         for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
-            assert!(
-                text.contains(tile),
-                "hero tile {tile} missing for {view:?}"
-            );
+            assert!(text.contains(tile), "hero tile {tile} missing for {view:?}");
         }
         // Tab bar: all four tab labels.
         for label in ["Requests", "Slots", "Hardware", "Logs"] {
-            assert!(text.contains(label), "tab label {label:?} missing for {view:?}");
+            assert!(
+                text.contains(label),
+                "tab label {label:?} missing for {view:?}"
+            );
         }
         // Content band: the active tab's own panel renders.
         match view {
@@ -244,9 +244,9 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
             let hero_row = &rows[2];
             let mut last = 0usize;
             for tile in ["DECODE", "PREFILL", "EXPERTS", "GPU"] {
-                let pos = hero_row
-                    .find(tile)
-                    .unwrap_or_else(|| panic!("hero tile {tile} missing at {width}x{height} ({view:?}): {hero_row:?}"));
+                let pos = hero_row.find(tile).unwrap_or_else(|| {
+                    panic!("hero tile {tile} missing at {width}x{height} ({view:?}): {hero_row:?}")
+                });
                 assert!(
                     pos >= last,
                     "hero tiles out of order at {width}x{height} ({view:?}): {hero_row:?}"
@@ -257,7 +257,11 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
             let tab_row = &rows[5];
             let mut last = 0usize;
             for label in ["Requests", "Slots", "Hardware", "Logs"] {
-                let pos = tab_row.find(label).unwrap_or_else(|| panic!("tab label {label:?} missing at {width}x{height} ({view:?}): {tab_row:?}"));
+                let pos = tab_row.find(label).unwrap_or_else(|| {
+                    panic!(
+                        "tab label {label:?} missing at {width}x{height} ({view:?}): {tab_row:?}"
+                    )
+                });
                 assert!(
                     pos >= last,
                     "tab labels out of order at {width}x{height} ({view:?}): {tab_row:?}"
@@ -434,7 +438,10 @@ fn dashboard_mid_width_renders_chrome() {
         assert!(text.contains(expected), "missing {expected:?} at 90 cols");
     }
     for label in ["Requests", "Slots", "Hardware", "Logs"] {
-        assert!(text.contains(label), "tab label {label:?} missing at 90 cols");
+        assert!(
+            text.contains(label),
+            "tab label {label:?} missing at 90 cols"
+        );
     }
 }
 
@@ -478,10 +485,7 @@ fn dashboard_multi_instance_and_help() {
     app.help = true;
     let text = buf_text(&render(&app, 120, 32));
     assert!(text.contains("basalt-tui keys"), "help overlay missing");
-    assert!(
-        text.contains("switch tabs"),
-        "help keymap outdated"
-    );
+    assert!(text.contains("switch tabs"), "help keymap outdated");
 }
 
 /// v14.2: the help popup interior must carry an explicit solid background

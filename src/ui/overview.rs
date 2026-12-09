@@ -117,11 +117,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     );
     // GPU — °C / W / util% + sparkline; throttle note as the sub-line.
     let (gpu_value, gpu_graph, gpu_sub) = match inst.gpus.first() {
-        None => (
-            "data pending...".to_string(),
-            None,
-            String::new(),
-        ),
+        None => ("data pending...".to_string(), None, String::new()),
         Some(g) => {
             let util = g
                 .util
@@ -152,15 +148,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         }
     };
     hero_tile(
-        f,
-        cols[3],
-        t,
-        "GPU",
-        t.accent2,
-        &gpu_value,
-        gpu_graph,
-        &gpu_sub,
-        &val,
+        f, cols[3], t, "GPU", t.accent2, &gpu_value, gpu_graph, &gpu_sub, &val,
     );
 }
 

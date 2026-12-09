@@ -83,9 +83,7 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             // Hardware tab: gauge panel above, experts mosaic below.
             // The mosaic floor (7) keeps border + legend + caption + a
             // 3-row grid; the gauges keep at least half the band.
-            let map_h = (area.height / 3)
-                .clamp(7, 12)
-                .min((area.height / 2).max(4));
+            let map_h = (area.height / 3).clamp(7, 12).min((area.height / 2).max(4));
             let split =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(map_h)]).split(area);
             hardware::render(app, split[0], f, t, split[0].height);
