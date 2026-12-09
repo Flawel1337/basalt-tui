@@ -28,6 +28,9 @@
 //!   the rows × inner stride coverage and R×C are the live grid
 //!   dimensions; narrow maps fold the tier legend into the caption; an
 //!   empty experts_map degrades to caption-only without panicking.
+//!
+//! v14 (warm tint): hot tiles = tint_of(bg, ember, 0.30) background +
+//! full-ember glyph (no solid slab); legend dots in full tier hues.
 
 use ratatui::{
     Frame,
