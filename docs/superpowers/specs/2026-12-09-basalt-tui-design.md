@@ -390,9 +390,11 @@ column.
    value right-aligned in a 10-wide band (`     0/262K`, `112K/262K`).
 2. **Row-2 stats line:** indented to the meter-bar start column (fixed), identical
    indent for every slot; content unchanged (draft · VRAM · PCIe · RAM · look/s).
-3. **Narrow tiers:** <80 inner cols per half-panel drop the ctx column first, then
-   the percent column (bar + label + state survive); no variable-width pushes —
-   every column start is a constant.
+3. **Narrow tiers:** the full grid needs ~52 inner cols (sN 3 + state 8 + meter
+   20 + pct 7 + ctx label 4 + ctx value band 10, +1 margin); <54 inner cols per
+   half-panel drop the ctx column, <38 also drop the percent (bar + label + state
+   survive); no variable-width pushes — every column start is a constant. At a
+   120-col window (inner ~58) the full grid incl. aligned ctx shows.
 4. **Data/keys/layout unchanged:** slot state text, bar fill semantics and the
    SLOTS|HARDWARE row split stay as in v6/v7; only the row grammar changes.
 5. **Tests:** render tests assert fixed column starts for bar/pct/ctx-value across
