@@ -461,8 +461,9 @@ Owner: optimize the experts map, cooler variants. Chosen B (inverted-ember
 mosaic) on top of the A optimizations.
 
 1. **Adaptive coverage:** map rows adapt to available panel height (min 3, max
-   8); stride-sample so shown count ≈ rows × inner cols (≥1280 experts at
-   typical widths instead of 640); caption reports `N of TOTAL shown`.
+   8); stride-sample so shown count ≈ rows × inner cols (e.g. ~354 on a 3-row
+   grid at a 120-col window, up to ~944 on tall terminals — replaces the old
+   fixed 640 cap); caption reports `N of TOTAL shown`.
 2. **Relative heat:** routed brightness = 4 shades quantiled against the current
    window max (not absolute counts), so light traffic still shows contrast.
 3. **Inverted ember tiles:** experts with `recent < 1.0s` render as inverted
