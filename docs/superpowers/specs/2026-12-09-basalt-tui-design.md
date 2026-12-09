@@ -158,3 +158,27 @@ SLOTS|HARDWARE row and RECENT REQUESTS.
   ember = lookup <1s`.
 - Tests: render test asserts grid rows adapt to width with the stride caption, and an
   empty experts_map renders a caption-only panel without panicking.
+
+### v3 — btop-style readability polish (owner feedback 2026-12-09, screenshots)
+
+Owner: DECODE/PREFILL solid bars hard to read; hardware history graphs hard to read
+when filled; filled-vs-unfilled bar pattern works well; experts map could look cooler.
+
+1. **DECODE/PREFILL history graphs (btop gpu-totals style):** replace the solid fill
+   bar with a fine-grained character history graph over the 120-sample ring buffer:
+   ramp chars scaled to a recent-max horizon with a small `max NNN` label; the value
+   stays as big text above, sub-line below. Height encodes the rate, so a fully
+   "filled" moment is still readable as shape, not color mass.
+2. **HARDWARE history graphs:** same fine-grained ramp/braille character style for the
+   CPU and RAM history rows (and GPU util history) so filled states stay readable;
+   the filled-vs-unfilled gauges (GPU0/VRAM/CPU/RAM) stay as they are — owner likes
+   that pattern.
+3. **EXPERTS MAP cooler:** hex glyphs echoing the web map — `⬢` for ember cells
+   (lookup <1 s), `⬡` otherwise; colour = tier (vram/peer/ram/ssd) with 4 brightness
+   shades by routed count. Config key `map_glyphs = "hex" | "blocks"` (default hex,
+   blocks = current v2 symbols as fallback for fonts without hex glyphs). Caption and
+   legend updated to match the active glyph mode.
+4. **Tests:** render tests for the graph widget (ramp selection across fill levels
+   including 100% filled, max-label formatting) and for both map glyph modes; existing
+   layout tests must stay green.
+5. Layout, keys, panels, data flow unchanged — this is a rendering-only revision.
