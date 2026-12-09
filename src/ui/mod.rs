@@ -91,20 +91,26 @@ fn render_content(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     }
 }
 
-/// Tab bar (first pass): the four drill-down tabs as plain labels with
-/// digit prefixes; active-tab highlighting lands with the tab bar task.
+/// Tab bar: the four drill-down tabs with digit prefixes (matching the
+/// `1`–`4` keys); the active tab is highlighted as an accent chip, the
+/// rest stay dim.
 fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let spans: Vec<Span> = View::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            Span::styled(
-                format!(" {}·{} ", i + 1, v.label()),
-                Style::new().fg(t.dim),
-            )
-        })
-        .collect();
-    let _ = app;
+    let mut spans = Vec::new();
+    for (i, v) in View::ALL.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  ", Style::new().fg(t.dim)));
+        }
+        let active = *v == app.view;
+        let style = if active {
+            Style::new()
+                .fg(t.bg)
+                .bg(t.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(t.dim)
+        };
+        spans.push(Span::styled(format!(" {} {} ", i + 1, v.label()), style));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 

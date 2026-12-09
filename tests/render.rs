@@ -197,6 +197,37 @@ fn draw_renders_hero_tabbar_and_active_content() {
     }
 }
 
+/// Task 3: the tab bar shows all four labels on its own row, with the
+/// active tab highlighted (accent chip).
+#[test]
+fn tab_bar_marks_active_tab() {
+    let mut app = populated_app();
+    app.view = View::Hardware;
+    let buf = render(&app, 100, 30);
+    // Tab-bar row: root inset(1) + title(1) + hero(3) => row 5.
+    let row = 5 * 100;
+    let row_text: String = buf.content()[row..row + 100]
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    for label in ["Requests", "Slots", "Hardware", "Logs"] {
+        assert!(
+            row_text.contains(label),
+            "tab label {label:?} missing from tab bar: {row_text:?}"
+        );
+    }
+    // The active tab (Hardware) carries the highlight: accent-bg cells.
+    let t = basalt_tui::ui::theme::theme(0);
+    let highlighted = buf.content()[row..row + 100]
+        .iter()
+        .filter(|c| c.bg == t.accent)
+        .count();
+    assert!(
+        highlighted >= 4,
+        "active-tab highlight missing ({highlighted} accent cells)"
+    );
+}
+
 /// Dense dashboard without the logs panel: hero, slots, hardware, requests,
 /// totals all render; no LOGS panel and no log content.
 #[test]
