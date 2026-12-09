@@ -58,3 +58,44 @@ Add tab navigation to basalt-tui while keeping the current view feeling like a d
 - `cargo test` green — render tests updated to assert: hero always rendered, tab bar shows 4 tabs, content switches per view, Logs is a tab (not a toggle).
 - `cargo fmt` + `cargo clippy` clean.
 - Visually consistent chrome across all four tabs; the hero never scrolls away or changes between tabs.
+## Visual pass r3 amendment (2026-12-09 — owner feedback on live run)
+
+Owner ran the tabs live and gave two directives; both are pre-approved —
+implement without re-litigating.
+
+### 1. Title bar split — stats move down
+
+The server-stats string crammed into the title row (`idle · N req · … prompt ·
+… cache · up …`) moves to its own row directly beneath the title row. The title
+row keeps identity only: `● basalt-tui · <instance> — <url> — <model> [LIVE]`.
+The new stats row is dim and right-aligned and must not clip at 100 columns
+(graceful truncation, oldest segment dropped first). This fixes the truncation
+observed at narrow window widths. Chrome becomes: title(1) + stats(1) + hero(3)
++ tabs(1) + content(Min 0) + footer(1).
+
+### 2. Tab content must match the approved mockups
+
+Visual source of truth (text-readable): gateway workspace `mockups/requests.html`,
+`mockups/slots.html`, `mockups/hardware.html`, `mockups/logs.html` (+ `style.css`
+for the palette/spacing vocabulary). Observed gaps in the live run and targets:
+
+- **Requests** — currently a single table, top-aligned, dead space below. Target:
+  recent-requests table plus "Last request" and "Session totals" panels;
+  color-coded status pills (generating / done / queued); content fills the band.
+- **Slots** — currently flat rows. Target: per-slot cards (slot name + status,
+  fluid ctx meter, used/total tokens, generations, resident experts) plus a
+  slot-summary panel (total ctx, tokens in use, active/idle/frozen counts). The
+  card grid adapts to the live slot count (2 slots → 2 cards side by side, not a
+  forced 2×2).
+- **Hardware** — currently metric rows top-aligned inside an oversized panel.
+  Target: full-width GPU detail panel, then CPU and Memory panels side by side,
+  then the experts mosaic (existing experts-map widget kept). Bands sized so no
+  panel carries internal dead space.
+- **Logs** — currently a monochrome stream with minimal filter info. Target: a
+  filter/status bar (current `/` filter, `w` warnings-only state, buffered line
+  count) above a severity-colored stream (info / warn / error / debug / ok using
+  the theme's dim/warn/bad/good colors).
+- **Cross-cutting** — every tab's content fills the content band (Min(0)
+  distribution, no top-aligned dead space); consistent 1-column gutters and
+  padding via the existing `inner()` inset; spacing and alignment consistent
+  across tabs.
