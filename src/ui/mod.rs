@@ -22,7 +22,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::{Block, Clear, Paragraph},
 };
 
 use crate::state::{App, ConnState};
@@ -306,6 +306,10 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         width: w,
         height: h,
     };
+    // v14.2: clear the popup rect first (Clear resets symbols + styles) so
+    // dashboard glyphs cannot bleed through the overlay; the fill block and
+    // the panel's own bg style then paint the solid theme interior.
+    f.render_widget(Clear, popup);
     f.render_widget(
         Block::default().style(Style::new().bg(t.bg)),
         popup,
@@ -352,6 +356,10 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             Style::new().fg(t.accent),
             Style::new().fg(t.accent),
         )
+        // v14.2: carry the bg on the panel itself so the interior stays
+        // solid t.bg regardless of block-render ordering (Block::render
+        // patches self.style over the whole area).
+        .style(Style::new().bg(t.bg))
         .title_alignment(ratatui::layout::Alignment::Center),
         popup,
     );

@@ -344,6 +344,80 @@ fn dashboard_multi_instance_and_help() {
     assert!(text.contains("toggle the logs panel"), "help keymap outdated");
 }
 
+/// v14.2: the help popup interior must carry an explicit solid background
+/// (theme `t.bg`) on every cell, so dashboard content cannot bleed through.
+/// Mirrors the popup rect math from `ui::help()` and samples the interior
+/// (1-col border ring excluded); the first paragraph line carries the
+/// intentional accent "basalt-tui keys" chip, which may differ. Run on two
+/// palettes to prove the fill derives from the theme, not a hard-coded hue.
+#[test]
+fn help_popup_interior_solid_bg_two_palettes() {
+    for theme_idx in [0usize, 1] {
+        let mut app = App::new(vec![
+            Instance::new("desktop", "http://desktop.invalid"),
+            Instance::new("laptop", "http://laptop.invalid"),
+        ]);
+        app.apply_metrics(
+            0,
+            &serde_json::json!({"engine": {"model": "M1"}, "totals": {"requests": 3, "prompt": 40, "written": 12, "since": 7}}),
+        );
+        app.theme_idx = theme_idx;
+        app.help = true;
+        let buf = render(&app, 120, 30);
+        let t = basalt_tui::ui::theme::THEMES[theme_idx];
+
+        // Popup rect math — must mirror ui::help() exactly.
+        let (w, h) = (120u16, 30u16);
+        let pw = (w * 3 / 5).clamp(44, 72);
+        let ph = (h * 2 / 3).clamp(12, 20);
+        let px = (w - pw) / 2;
+        let py = (h - ph) / 2;
+
+        let mut checked = 0usize;
+        let mut spaces = 0usize;
+        for y in (py + 1)..(py + ph - 1) {
+            for x in (px + 1)..(px + pw - 1) {
+                let cell = &buf[(x, y)];
+                let bg_ok = if y == py + 1 {
+                    // First interior line: accent chip + theme fill.
+                    cell.bg == t.bg || cell.bg == t.accent
+                } else {
+                    cell.bg == t.bg
+                };
+                assert!(
+                    bg_ok,
+                    "theme {}: popup interior cell ({x},{y}) lacks explicit bg == t.bg",
+                    t.name
+                );
+                // Symbols: help text (ASCII + the \u{00b7} status separator)
+                // or cleared spaces — dashboard glyphs (hexes, bars,
+                // block shades) must not bleed through the overlay.
+                let sym = cell.symbol();
+                assert!(
+                    sym.chars()
+                        .all(|c| c.is_ascii_graphic() || c == ' ' || c == '\u{00b7}'),
+                    "theme {}: popup interior cell ({x},{y}) carries non-help symbol {sym:?}",
+                    t.name
+                );
+                if sym == " " {
+                    spaces += 1;
+                }
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 200,
+            "theme {}: popup interior too small to be meaningful: {checked} cells",
+            t.name
+        );
+        assert!(
+            spaces > 100,
+            "theme {}: popup interior not cleared to spaces: only {spaces} space cells",
+            t.name
+        );
+    }
+}
+
 /// v11: grid renders with the adaptive stride-sampling caption and the
 /// inline legend strip at full width (120 cols >= 62 inner).
 #[test]

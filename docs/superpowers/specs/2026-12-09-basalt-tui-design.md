@@ -613,3 +613,28 @@ no-op in normal mode and types into the filter as before. The help panel
 wide footer shows `^C quit` (120-col budget kept sane). Event loop is
 unchanged otherwise — no test restructure; the compact-hint render assertion
 is updated to the new string.
+
+### v14.2 — help popup solid background (2026-12-09)
+
+The `?` help popup rendered transparent: dashboard content (experts-map
+hexes, RECENT REQUESTS rows) showed through between the key lines, making
+the text hard to read. Root cause: `help()` rendered a
+`Block::default().style(bg(t.bg))` fill and then the bordered
+`widgets::panel("Help", …)` over the same rect, but the panel's own style
+carried no bg, so the interior fill did not survive the block render.
+
+Fix (small, pre-approved design; no layout/size changes): the bordered
+panel now carries an explicit `.style(Style::new().bg(t.bg))`, so the
+popup interior is solid theme bg regardless of block-render ordering
+(ratatui 0.29 `Block::render` patches `self.style` over the whole area).
+Border + "Help" title stay accent; key column accent bold, descriptions
+`t.fg`, instances/theme status line `t.dim`. All 3 palettes derive the
+fill from `t.bg` — no new theme fields. The compact fallback (<80 cols)
+uses the same `help()`, so it gets the same fill.
+
+Regression coverage: `help_popup_interior_solid_bg_two_palettes`
+(tests/render.rs) renders the full dashboard at 120×30 with
+`app.help = true` and asserts every popup-interior cell (1-col border
+ring excluded; the accent "basalt-tui keys" chip line allowed) carries
+an explicit `bg == t.bg` — dashboard content cannot bleed through — on
+two palettes.
