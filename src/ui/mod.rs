@@ -82,12 +82,12 @@ fn render_content(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
         View::Requests => requests::render(app, area, f, t),
         View::Slots => slots::render(app, area, f, t),
         View::Hardware => {
-            // Hardware tab (r11 mockup composition): full-width GPU
-            // panel (flexes), CPU + Memory side panels (1-col gutter),
-            // experts mosaic below. The side band fits the tallest side
-            // panel (Memory: head + sub + used/swap meters + stats = 7
-            // inner rows); the mosaic floor (8) keeps border + head-sub
-            // + legend + caption + a 3-row grid.
+            // Hardware tab (r11 mockup composition, r13 data fixes):
+            // full-width GPU panel (flexes), CPU + Memory side panels
+            // (1-col gutter), experts mosaic below. The side band fits
+            // the tallest side panel (Memory: head + used/swap meters
+            // + stats = 6 inner rows); the mosaic floor (8) keeps
+            // border + head-sub + legend + caption + a 3-row grid.
             let map_h = (area.height / 3).clamp(8, 12).min((area.height / 2).max(4));
             let split = Layout::vertical([
                 Constraint::Min(0),
@@ -318,18 +318,21 @@ fn stats_row(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 /// in priority order until the row fits the area; the help overlay (`?`)
 /// carries the full list.
 fn footer(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
-    let _ = app;
-    // Mockup order; priority drops from the tail on narrow rows.
-    let hints: Vec<(&str, &str)> = vec![
-        ("1-4", "view"),
-        ("Tab", "instance"),
+    // Mockup order; priority drops from the tail on narrow rows. r13:
+    // the Logs tab carries a scroll hint (the stream scrolls like the
+    // requests table); every other tab keeps the base keymap.
+    let mut hints: Vec<(&str, &str)> = vec![("1-4", "view"), ("Tab", "instance")];
+    if app.view == View::Logs {
+        hints.push(("\u{2191}\u{2193} PgUp/PgDn", "scroll"));
+    }
+    hints.extend(vec![
         ("u", "unload/load"),
         ("x", "evict"),
         ("b", "browser"),
         ("Space", "freeze"),
         ("?", "help"),
         ("q", "quit"),
-    ];
+    ]);
     const SEP_W: usize = 3; // " \u{00b7} "
     let mut total = 0usize;
     let mut spans = Vec::new();
@@ -376,8 +379,8 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         ("1-4", "switch tabs (Requests/Slots/Hardware/Logs)"),
         ("w", "logs: warnings-only (in Logs tab)"),
         ("/", "filter requests by text"),
-        ("\u{2191}\u{2193} PgUp/PgDn", "scroll requests list"),
-        ("Home / End", "requests: top / bottom"),
+        ("\u{2191}\u{2193} PgUp/PgDn", "scroll requests / logs list"),
+        ("Home / End", "requests + logs: top / bottom"),
         ("u", "unload or load model"),
         ("x", "evict conversation cache"),
         ("b", "open instance URL in browser"),

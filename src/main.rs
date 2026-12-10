@@ -361,19 +361,40 @@ async fn run(
                             };
                             app.dirty = true;
                         }
-                        // r6: requests-table scrolling — the window moves
-                        // against the capped retained buffer; the renderer
-                        // clamps the offset to the visible viewport.
-                        KeyCode::Up => app.scroll_requests(-1),
-                        KeyCode::Down => app.scroll_requests(1),
-                        KeyCode::PageUp => {
-                            app.scroll_requests(-(basalt_tui::state::REQ_PAGE as isize))
-                        }
-                        KeyCode::PageDown => {
-                            app.scroll_requests(basalt_tui::state::REQ_PAGE as isize)
-                        }
-                        KeyCode::Home => app.scroll_requests_top(),
-                        KeyCode::End => app.scroll_requests_bottom(),
+                        // r6/r13: list scrolling — the window moves against
+                        // the capped retained buffer; the renderer clamps the
+                        // offset to the visible viewport. On the Logs tab the
+                        // same keys drive the logs-stream scroll window; on
+                        // every other tab they drive the requests table (r6
+                        // precedent), so the scroll keys stay uniform.
+                        KeyCode::Up => match app.view {
+                            basalt_tui::state::View::Logs => app.scroll_logs(-1),
+                            _ => app.scroll_requests(-1),
+                        },
+                        KeyCode::Down => match app.view {
+                            basalt_tui::state::View::Logs => app.scroll_logs(1),
+                            _ => app.scroll_requests(1),
+                        },
+                        KeyCode::PageUp => match app.view {
+                            basalt_tui::state::View::Logs => {
+                                app.scroll_logs(-(basalt_tui::state::LOG_PAGE as isize))
+                            }
+                            _ => app.scroll_requests(-(basalt_tui::state::REQ_PAGE as isize)),
+                        },
+                        KeyCode::PageDown => match app.view {
+                            basalt_tui::state::View::Logs => {
+                                app.scroll_logs(basalt_tui::state::LOG_PAGE as isize)
+                            }
+                            _ => app.scroll_requests(basalt_tui::state::REQ_PAGE as isize),
+                        },
+                        KeyCode::Home => match app.view {
+                            basalt_tui::state::View::Logs => app.scroll_logs_top(),
+                            _ => app.scroll_requests_top(),
+                        },
+                        KeyCode::End => match app.view {
+                            basalt_tui::state::View::Logs => app.scroll_logs_bottom(),
+                            _ => app.scroll_requests_bottom(),
+                        },
                         _ => {}
                     }
                 }

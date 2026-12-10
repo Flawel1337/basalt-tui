@@ -734,6 +734,145 @@ fn logs_tab_width_smoke_100x30_and_140x40() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// r13 — LOGS tab: scroll window (indicator + keys + clamp).
+// ---------------------------------------------------------------------------
+
+/// r13: one instance with `n` synthetic log lines (stream line 00..),
+/// for logs-scroll tests (mirrors `n_requests_app`).
+fn n_logs_app(n: usize) -> App {
+    let mut app = populated_app();
+    let lines: Vec<serde_json::Value> = (0..n)
+        .map(|i| {
+            let lvl = match i % 3 {
+                0 => "info",
+                1 => "warn",
+                _ => "error",
+            };
+            json!({
+                "t": 1_733_700_000.0 + i as f64,
+                "lvl": lvl,
+                "src": "engine",
+                "msg": format!("stream line {i:02}"),
+            })
+        })
+        .collect();
+    app.active_instance_mut().logs = Some(json!({"lines": lines}));
+    app
+}
+
+/// r13: the logs stream scrolls like the requests table — the panel
+/// title carries the position indicator, the same keys move the window
+/// (the main.rs wiring drives these state methods), and the offset stays
+/// clamped to a real line.
+#[test]
+fn logs_scroll_window_and_indicator() {
+    let mut app = n_logs_app(30);
+    app.view = View::Logs;
+    // 120x34: content band 24 rows => logbar 3 + stream 21 => interior
+    // 19 => viewport 19 lines.
+    let buf = render(&mut app, 120, 34);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("LOGS — 1–19 of 30 · ↑/↓ scroll"),
+        "scroll-window title missing: {text}"
+    );
+    for i in 0..19 {
+        assert!(
+            text.contains(&format!("stream line {i:02}")),
+            "stream line {i:02} missing from the initial window"
+        );
+    }
+    assert!(
+        !text.contains("stream line 19"),
+        "lines beyond the viewport must not render"
+    );
+    // Keyboard scroll: Down moves the window one line at a time
+    // (toward newer; the stream keeps newest-last).
+    app.scroll_logs(1);
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 2–20 of 30 · ↑/↓ scroll"),
+        "scrolled-window title missing: {text}"
+    );
+    // Page scroll + jump-to-bottom stay clamped to the buffer.
+    app.scroll_logs(basalt_tui::state::LOG_PAGE as isize);
+    app.scroll_logs_bottom();
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 12–30 of 30 · ↑/↓ scroll"),
+        "bottom-window title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 29"),
+        "last line missing at the bottom"
+    );
+    // Home jumps back to the top; over-scroll clamps at the first line.
+    app.scroll_logs_top();
+    app.scroll_logs(-5);
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 1–19 of 30 · ↑/↓ scroll"),
+        "top-window title missing after Home"
+    );
+}
+
+/// r13: the indicator degrades gracefully when the stream fits the
+/// viewport — full range in the title, no scroll hint.
+#[test]
+fn logs_title_without_overflow() {
+    let mut app = populated_app(); // 3 log lines — fits any viewport
+    app.view = View::Logs;
+    let text = buf_text(&render(&mut app, 120, 32));
+    assert!(
+        text.contains("LOGS — 1–3 of 3"),
+        "fitting-stream title missing: {text}"
+    );
+    assert!(
+        !text.contains("↑/↓ scroll"),
+        "scroll hint on a stream that fits the viewport"
+    );
+}
+
+/// r13: the scroll keys are documented — the Logs-tab footer carries a
+/// scroll hint (other tabs keep the base keymap) and the help overlay
+/// covers both scrollable lists.
+#[test]
+fn logs_scroll_keys_documented() {
+    let mut app = n_logs_app(30);
+    app.view = View::Logs;
+    let buf = render(&mut app, 120, 34);
+    let rows = buf_rows(&buf, 120);
+    let footer = find_row(&rows, "quit").expect("footer keymap missing");
+    assert!(
+        rows[footer].contains("PgUp/PgDn"),
+        "logs footer scroll hint missing: {}",
+        rows[footer]
+    );
+    // Other tabs: no logs scroll hint in the footer.
+    let mut app_req = n_logs_app(30);
+    let rows_req = buf_rows(&render(&mut app_req, 120, 34), 120);
+    let footer_req = find_row(&rows_req, "quit").expect("footer keymap missing");
+    assert!(
+        !rows_req[footer_req].contains("PgUp/PgDn"),
+        "scroll hint leaked into another tab's footer: {}",
+        rows_req[footer_req]
+    );
+    // Help overlay: both scrollable lists documented.
+    let mut app2 = n_logs_app(30);
+    app2.view = View::Logs;
+    app2.help = true;
+    let text = buf_text(&render(&mut app2, 120, 34));
+    assert!(
+        text.contains("scroll requests / logs list"),
+        "help overlay scroll line missing: {text}"
+    );
+    assert!(
+        text.contains("requests + logs: top / bottom"),
+        "help overlay Home/End line missing: {text}"
+    );
+}
+
 /// Filter active: prompt row + filtered count + only matching rows.
 #[test]
 fn dashboard_with_filter() {

@@ -4,6 +4,11 @@
 //! `.logline`: dim timestamp | fixed severity field (severity colours)
 //! | message filling the rest (src folded in as a dim prefix, ellipsis
 //! at the edge). The stream flexes and fills the band; newest last.
+//!
+//! r13: the stream scrolls like the requests table — Up/Down step one
+//! line, PageUp/PageDown step [`LOG_PAGE`](crate::state::LOG_PAGE)
+//! lines, Home/End jump to the ends; the panel title carries the
+//! position indicator (`LOGS — 1–40 of 148 · ↑/↓ scroll`).
 
 use ratatui::{
     Frame,
@@ -27,10 +32,20 @@ const SEV_W: usize = 6;
 /// `padding:1px 14px` → 1 column each side).
 const PAD_H: u16 = 1;
 
-pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
+pub fn render(app: &mut App, area: Rect, f: &mut Frame, t: &Theme) {
     // Bordered logbar (fixed height) + bordered stream panel (flexes).
     let bands = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).split(area);
     render_status_bar(app, bands[0], f, t);
+
+    // r13 scroll window: mirror the requests table — the stream panel
+    // has no header row, so the whole inner height (band minus the two
+    // border rows) is the visible-line budget. Clamp the stored offset
+    // to a full viewport and persist it; newest-last order kept
+    // (offset 0 = top of the stream, oldest line).
+    let visible = bands[1].height.saturating_sub(2) as usize;
+    let total = app.filtered_log_lines().len();
+    let off = app.log_scroll.min(total.saturating_sub(visible));
+    app.log_scroll = off;
 
     let lines = app.filtered_log_lines();
     let buffered = app
@@ -43,13 +58,29 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         .unwrap_or(0);
 
     // `.loglist`: 1px panel border + panel background per theme; lines
-    // inset by the per-line padding.
+    // inset by the per-line padding. r13: the panel title carries the
+    // scroll-position indicator (requests-table style).
     let panel = Block::bordered()
         .border_style(Style::new().fg(t.panel))
         .style(Style::new().bg(t.bg))
         .padding(Padding::horizontal(PAD_H));
     let inner = panel.inner(bands[1]);
-    f.render_widget(panel, bands[1]);
+
+    let title = if total == 0 {
+        "LOGS \u{2014} no log lines yet".to_string()
+    } else {
+        // r13 position indicator (mockup `.sect-hint` style); the scroll
+        // keys ride along while the stream overflows the viewport.
+        let (first, last) = (off + 1, (off + visible).min(total));
+        if total > visible {
+            format!(
+                "LOGS \u{2014} {first}\u{2013}{last} of {total} \u{00b7} \u{2191}/\u{2193} scroll"
+            )
+        } else {
+            format!("LOGS \u{2014} {first}\u{2013}{last} of {total}")
+        }
+    };
+    f.render_widget(panel.title(title), bands[1]);
 
     if lines.is_empty() {
         let placeholder = if buffered == 0 {
@@ -68,14 +99,13 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         return;
     }
 
-    // Newest last, oldest scrolled off the top; the stream fills the
-    // band. The message budget is the inner width minus the fixed
-    // columns (ts 8 + 1-col gap, sev field 6 incl. its gap).
-    let max = inner.height as usize;
-    let start = lines.len().saturating_sub(max);
+    // Newest-last stream; the window shows `visible` lines from `off`.
+    // The message budget is the inner width minus the fixed columns
+    // (ts 8 + 1-col gap, sev field 6 incl. its gap).
     let msg_w = (inner.width as usize).saturating_sub(TS_W + 1 + SEV_W);
-    let out: Vec<Line> = lines[start..]
+    let out: Vec<Line> = lines[off..]
         .iter()
+        .take(visible)
         .map(|l| log_line(l, msg_w, t))
         .collect();
     f.render_widget(Paragraph::new(out), inner);
