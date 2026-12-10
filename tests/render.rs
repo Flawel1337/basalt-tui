@@ -272,7 +272,8 @@ fn sticky_header_matches_mockup_frame() {
     let mut app = populated_app();
     let buf = render(&mut app, 140, 40);
     let rows = buf_rows(&buf, 140);
-    // Title row (mockup `.titlebar`): brand left, endpoint + dot right.
+    // Title row (mockup `.titlebar`): brand left, endpoint + bracketed
+    // [LIVE] state right (r15: replaces the status dot).
     let title = &rows[1];
     assert!(
         title.starts_with(" \u{25cf} basalt-tui"),
@@ -283,8 +284,8 @@ fn sticky_header_matches_mockup_frame() {
         "title endpoint: {title:?}"
     );
     assert!(
-        title.trim_end().ends_with('\u{25cf}'),
-        "title status dot: {title:?}"
+        title.trim_end().ends_with("[LIVE]"),
+        "title [LIVE] state: {title:?}"
     );
     // Hero rows 3..6 (mockup `.hero-tile`): label / value+unit / sub /
     // sparkline, one element per row, four tiles wide.
@@ -293,8 +294,8 @@ fn sticky_header_matches_mockup_frame() {
         assert!(label_row.contains(tile), "hero label {tile}: {label_row:?}");
     }
     assert!(
-        label_row.contains("PINNED"),
-        "decode pinned tag: {label_row:?}"
+        !label_row.contains("PINNED"),
+        "decode pinned tag removed (r15): {label_row:?}"
     );
     let value_row = &rows[4];
     assert!(
@@ -306,18 +307,37 @@ fn sticky_header_matches_mockup_frame() {
         "prefill value+unit: {value_row:?}"
     );
     assert!(
-        value_row.contains("60.0% VRAM"),
-        "experts value+unit: {value_row:?}"
+        value_row.contains("600/640 experts"),
+        "experts count value+unit: {value_row:?}"
     );
     assert!(value_row.contains("64\u{b0}C"), "gpu value: {value_row:?}");
     let sub_row = &rows[5];
     assert!(sub_row.contains("RUNNING"), "decode sub: {sub_row:?}");
     assert!(
-        sub_row.contains("last: TestModel"),
-        "prefill sub: {sub_row:?}"
+        !sub_row.contains("last:"),
+        "prefill model sub removed (r15): {sub_row:?}"
     );
-    assert!(sub_row.contains("PCIe"), "experts sub: {sub_row:?}");
-    assert!(sub_row.contains("320 / 400W"), "gpu sub: {sub_row:?}");
+    assert!(
+        sub_row.contains("VRAM"),
+        "experts sub keeps VRAM %: {sub_row:?}"
+    );
+    assert!(
+        sub_row.contains("58.6 / 78.1KiB"),
+        "gpu sub carries VRAM: {sub_row:?}"
+    );
+    assert!(
+        sub_row.contains("320 / 400W · 87%"),
+        "gpu sub power+util tail: {sub_row:?}"
+    );
+    // r15: DECODE/PREFILL values ride the accent colour, and the
+    // DECODE activity sub is colour-coded by state (RUNNING => good).
+    let t0 = ui::theme::theme(0);
+    assert_eq!(
+        buf[(2, 4)].fg,
+        t0.good,
+        "decode value accent: {value_row:?}"
+    );
+    assert_eq!(buf[(2, 5)].fg, t0.good, "decode sub colour: {sub_row:?}");
     let spark_row = &rows[6];
     let blocks = spark_row
         .chars()
@@ -359,6 +379,9 @@ fn sticky_header_matches_mockup_frame() {
 fn width_smoke_check_hero_and_tabbar_unclipped() {
     for (width, height) in [(100u16, 30u16), (140, 40)] {
         let mut app = populated_app();
+        // r15: a second metrics push so every hero sparkline carries
+        // >=2 blocks (real shape, not a single sample).
+        app.rings.push_metrics(&app.instances[0]);
         for view in View::ALL {
             app.view = view;
             let buf = render(&mut app, width, height);
@@ -370,8 +393,14 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
                 "title row missing brand at {width}x{height}: {title_row:?}"
             );
             // Stats row (r3): directly beneath the title, row 2 — the
-            // lifetime-totals segments render unclipped at both widths.
+            // lifetime-totals segments render unclipped at both widths
+            // (r15: no idle/generating state prefix — activity lives on
+            // the DECODE tile).
             let stats = &rows[2];
+            assert!(
+                !stats.contains("RUNNING"),
+                "stats state prefix leaked at {width}x{height}: {stats:?}"
+            );
             for seg in ["req", "prompt", "cache", "up"] {
                 assert!(
                     stats.contains(seg),
@@ -405,10 +434,12 @@ fn width_smoke_check_hero_and_tabbar_unclipped() {
                 value_row.contains("tok/s"),
                 "hero unit missing at {width}x{height} ({view:?}): {value_row:?}"
             );
-            // Sub-line row (r5): data-driven sub-lines present.
+            // Sub-line row (r5): data-driven sub-lines present (r15:
+            // EXPERTS sub keeps the VRAM %; the PREFILL model sub is
+            // gone).
             let sub_row = &rows[5];
             assert!(
-                sub_row.contains("last:"),
+                sub_row.contains("VRAM"),
                 "hero sub-line missing at {width}x{height} ({view:?}): {sub_row:?}"
             );
             // Sparkline row (r5): block sparklines per tile.
@@ -919,7 +950,7 @@ fn dashboard_empty_data() {
         "PREFILL",
         "RECENT REQUESTS — no requests yet",
         // Hero pending states (label + pending value + sub-line).
-        "pending... VRAM",
+        "pending... experts",
         "awaiting data",
     ] {
         assert!(
@@ -1191,11 +1222,15 @@ fn hero_gpu_tile_tight_units() {
         text.contains("64\u{b0}C"),
         "hero tight temp missing: {text:?}"
     );
-    // …and the power · util sub-line (mockup `.tu` composition).
-    assert!(
-        text.contains("320 / 400W \u{00b7} 87% util"),
-        "hero power+util sub-line missing: {text:?}"
-    );
+    // …and the VRAM · power · util sub-line (r15: the GPU tile owns
+    // the hardware VRAM segment; at 120 cols the sub truncates
+    // gracefully inside the tile, so assert the fitting segments).
+    for seg in ["58.6 / 78.1KiB", "320 / 400W"] {
+        assert!(
+            text.contains(seg),
+            "hero GPU sub segment {seg:?} missing: {text:?}"
+        );
+    }
     // No spaced-unit leftovers on the hero tile.
     assert!(
         !text.contains(" \u{b0}C"),
