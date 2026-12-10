@@ -2976,3 +2976,274 @@ fn tab_structure_width_smoke_100x30_and_140x40() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// r13-resume: render-level coverage for the r13 checklist — scroll keys move
+// the rendered window (content + title indicator + clamping), meter bars use
+// the Slots-tab bracketed fluid bar within the panel borders, the Memory head
+// dedups (no duplicated label, no host-RAM sub), swap resolves via the engine
+// field with a placeholder fallback, and GPU/CPU drop unresolvable segments
+// (never `n/a`).
+// ---------------------------------------------------------------------------
+
+/// r13: every logs-scroll key mapping (Up/Down step, PageUp/PageDown page,
+/// Home/End jump) moves the rendered window — content shifts, the panel
+/// title indicator follows, and the offset clamps at both ends.
+#[test]
+fn r13_logs_scroll_keys_drive_window_content() {
+    let mut app = n_logs_app(30);
+    app.view = View::Logs;
+    // 120x34 => viewport 19 lines (logbar 3 + stream 21 => interior 19).
+    // Top: oldest line first, indicator carries the window.
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 1–19 of 30 · ↑/↓ scroll"),
+        "top-window title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 00") && text.contains("stream line 18"),
+        "top-window content missing: {text}"
+    );
+    assert!(
+        !text.contains("stream line 19"),
+        "line 19 leaked into the top window: {text}"
+    );
+    // Down: one-line step.
+    app.scroll_logs(1);
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 2–20 of 30 · ↑/↓ scroll"),
+        "down-step title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 01") && text.contains("stream line 19"),
+        "down-step content missing: {text}"
+    );
+    assert!(
+        !text.contains("stream line 00"),
+        "line 00 leaked after stepping down: {text}"
+    );
+    // PageUp: full page back, clamped at the top.
+    app.scroll_logs(-(basalt_tui::state::LOG_PAGE as isize));
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 1–19 of 30 · ↑/↓ scroll"),
+        "pageup clamp title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 00") && !text.contains("stream line 19"),
+        "pageup clamp content wrong: {text}"
+    );
+    // PageDown: full page forward.
+    app.scroll_logs(basalt_tui::state::LOG_PAGE as isize);
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 11–29 of 30 · ↑/↓ scroll"),
+        "pagedown title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 10") && text.contains("stream line 28"),
+        "pagedown content missing: {text}"
+    );
+    // End: jump to the bottom — the offset clamps to the last full window.
+    app.scroll_logs_bottom();
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 12–30 of 30 · ↑/↓ scroll"),
+        "end-jump title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 29") && !text.contains("stream line 10"),
+        "end-jump content wrong: {text}"
+    );
+    assert_eq!(
+        app.log_scroll, 11,
+        "renderer must persist the clamped offset (30 - 19 viewport)"
+    );
+    // Home: jump back to the top.
+    app.scroll_logs_top();
+    let text = buf_text(&render(&mut app, 120, 34));
+    assert!(
+        text.contains("LOGS — 1–19 of 30 · ↑/↓ scroll"),
+        "home-jump title missing: {text}"
+    );
+    assert!(
+        text.contains("stream line 00"),
+        "home-jump content wrong: {text}"
+    );
+    // Up past the top clamps at zero.
+    app.scroll_logs(-5);
+    assert_eq!(app.log_scroll, 0, "over-scroll past the top must clamp");
+}
+
+/// r13 + owner: the CPU panel keeps the head ("CPU — <model>") + the
+/// utilization meter while its source resolves + the Temp stat when
+/// cpu_ccd resolves; the model name carries the core count, so no
+/// separate cores sub-line, and unresolvable power/clock stats drop
+/// entirely (no `n/a`).
+#[test]
+fn r13_hardware_cpu_panel_head_meter_no_cores_sub() {
+    // Resolved sources: head + utilization meter render.
+    let mut app = populated_app();
+    app.view = View::Hardware;
+    let text = buf_text(&render(&mut app, 120, 48));
+    assert!(text.contains("CPU — Test CPU"), "CPU head missing: {text}");
+    assert!(
+        text.contains("Utilization") && text.contains("35%"),
+        "CPU utilization meter missing: {text}"
+    );
+    assert!(
+        !text.contains(" cores"),
+        "redundant cores sub-line leaked: {text}"
+    );
+    assert!(
+        !text.contains("n/a"),
+        "unresolvable CPU stats leaked as n/a: {text}"
+    );
+    // Unresolved sources: the meter drops, the Temp stat renders from
+    // cpu_ccd (max of the CCD temps).
+    let mut bare = populated_app();
+    {
+        let inst = bare.active_instance_mut();
+        inst.cpu_name = None;
+        inst.cpu_util = None;
+        inst.cpu_ccd = vec![48.0, 52.0];
+    }
+    bare.view = View::Hardware;
+    let text = buf_text(&render(&mut bare, 120, 48));
+    assert!(
+        !text.contains("Utilization"),
+        "meter rendered without a source: {text}"
+    );
+    assert!(
+        text.contains("Temp 52°C"),
+        "cpu_ccd temp stat missing: {text}"
+    );
+    assert!(
+        !text.contains(" cores") && !text.contains("n/a"),
+        "discipline leaked in the bare CPU panel: {text}"
+    );
+}
+
+/// r13: Memory head dedup — the panel title carries "Memory", so the
+/// content head is capacity segments only (no duplicated "Memory —"
+/// label, no "host RAM" sub); the Used meter renders real numbers and
+/// the swap row keeps an em-dash placeholder + empty fluid bar while
+/// no source resolves (never `n/a`).
+#[test]
+fn r13_hardware_memory_head_dedup_and_swap_placeholder() {
+    let mut app = populated_app();
+    app.view = View::Hardware;
+    let buf = render(&mut app, 120, 48);
+    let text = buf_text(&buf);
+    assert!(
+        !text.contains("Memory —"),
+        "duplicated Memory head label leaked: {text}"
+    );
+    assert!(
+        !text.contains("host RAM"),
+        "host RAM sub-line leaked: {text}"
+    );
+    assert!(text.contains("62.5 KiB"), "capacity head missing: {text}");
+    assert!(
+        text.contains("Used — 23.4 / 62.5KiB") && text.contains("38%"),
+        "used meter missing: {text}"
+    );
+    // Swap unresolvable in the fixture: placeholder row kept (em-dash
+    // value + empty fluid bar), never `n/a`.
+    let rows = buf_rows(&buf, 120);
+    let swap = find_row(&rows, "Swap").expect("swap row missing");
+    let bar = &rows[swap + 1];
+    assert!(
+        bar.contains('[') && bar.contains(']') && bar.contains('░') && !bar.contains('█'),
+        "swap placeholder bar not empty-fluid: {bar:?}"
+    );
+    assert!(
+        !text.contains("n/a"),
+        "n/a leaked into the hardware tab: {text}"
+    );
+}
+
+/// r13: swap resolving via the engine field — meter + value render real
+/// numbers within the bracketed fluid bar. (The /proc/meminfo fallback
+/// lives in the state layer — unit-tested there; at render level the
+/// unresolved case is the em-dash placeholder covered above.)
+#[test]
+fn r13_hardware_swap_engine_field_renders_real_numbers() {
+    let mut app = populated_app();
+    {
+        let inst = app.active_instance_mut();
+        inst.swap_used = Some(4096.0);
+        inst.swap_total = Some(16384.0);
+    }
+    app.view = View::Hardware;
+    let buf = render(&mut app, 120, 48);
+    let text = buf_text(&buf);
+    assert!(
+        text.contains("Swap — 4.0 / 16.0KiB") && text.contains("25%"),
+        "swap meter value missing: {text}"
+    );
+    let rows = buf_rows(&buf, 120);
+    let swap = find_row(&rows, "Swap — 4.0 / 16.0KiB").expect("swap label row");
+    let bar = &rows[swap + 1];
+    assert!(
+        bar.contains('[') && bar.contains(']') && bar.contains('█') && bar.contains('░'),
+        "swap bar not bracketed fluid: {bar:?}"
+    );
+    assert!(
+        !text.contains("n/a"),
+        "n/a leaked into the hardware tab: {text}"
+    );
+}
+
+/// r13: GPU panels drop unresolvable segments entirely (no `n/a`) — the
+/// rich GPU keeps head + sub-line + both meters + the stats grid; the
+/// sparse GPU (every slot None) degrades to the "GPU <index>" head with
+/// no meters and no stats.
+#[test]
+fn r13_hardware_gpu_panels_drop_unresolvable_no_na() {
+    let mut app = populated_app();
+    app.view = View::Hardware;
+    let text = buf_text(&render(&mut app, 120, 48));
+    // Rich GPU (index 0): head, resolved sub-line, meters, stats grid.
+    assert!(
+        text.contains("Test GPU 0"),
+        "GPU model-name head missing: {text}"
+    );
+    assert!(
+        text.contains("driver 555.00 · CUDA 12.9"),
+        "GPU sub-line missing: {text}"
+    );
+    assert!(
+        text.contains("GPU utilization") && text.contains("87%"),
+        "GPU utilization meter missing: {text}"
+    );
+    assert!(
+        text.contains("VRAM — 58.6 / 78.1KiB") && text.contains("75%"),
+        "VRAM meter missing: {text}"
+    );
+    assert!(
+        text.contains("Temp 64°C") && text.contains("Power 320 / 400W"),
+        "GPU stats grid missing: {text}"
+    );
+    // Sparse GPU (index 1, every slot None): head fallback; meters and
+    // stats drop — exactly one utilization/VRAM meter across both panels.
+    assert!(
+        text.contains("GPU 1"),
+        "sparse GPU head fallback missing: {text}"
+    );
+    assert_eq!(
+        text.matches("GPU utilization").count(),
+        1,
+        "utilization meter must drop for the sparse GPU: {text}"
+    );
+    assert_eq!(
+        text.matches("VRAM —").count(),
+        1,
+        "VRAM meter must drop for the sparse GPU: {text}"
+    );
+    assert!(
+        !text.contains("n/a"),
+        "unresolvable GPU segments leaked as n/a: {text}"
+    );
+}
