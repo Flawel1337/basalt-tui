@@ -170,10 +170,11 @@ pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     // CPU panel: head "CPU — <model>" (model segment drops while the
     // engine reports none; the model name already carries the core
     // count, so there is no separate cores sub-line), utilization meter
-    // ONLY when the engine reports cpu util, and the Temp stat when
-    // cpu_ccd resolves. r13: the engine reports no CPU power/clock
-    // fields, so those stats never render (the old 3°C temp was a
-    // wrong parse).
+    // ONLY when the engine reports cpu util, and the Temp stat from
+    // `cpu_temp` (r14: host hwmon k10temp/coretemp — the engine reports
+    // no CPU temp field and `cpu_ccd` is per-CCD UTILIZATION, not
+    // temperature). r13: the engine reports no CPU power/clock fields,
+    // so those stats never render.
     let mut lines: Vec<Line<'static>> = Vec::new();
     let head = match inst.cpu_name.clone() {
         Some(name) => format!("CPU \u{2014} {name}"),
@@ -193,14 +194,11 @@ pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             t,
         ));
     }
-    if !inst.cpu_ccd.is_empty() {
-        let cpu_temp = inst
-            .cpu_ccd
-            .iter()
-            .cloned()
-            .fold(None as Option<f64>, |acc, x| Some(x.max(acc.unwrap_or(x))));
+    // r14: CPU temp from the host hwmon (cpu_temp); drops gracefully
+    // when no sensor resolves (no `n/a`).
+    if let Some(ct) = inst.cpu_temp {
         lines.push(stats_line(
-            &[("Temp", format::temp(cpu_temp), t.temp)],
+            &[("Temp", format::temp(Some(ct)), t.temp)],
             width,
             t,
         ));
@@ -389,6 +387,7 @@ mod tests {
                     "ram_used": gib(21.4),
                     "ram_total": gib(31.2),
                     "cpu_ccd": [52.0, 49.5],
+                    "cpu_temp": 54.0,
                     "ram_parts": { "experts": gib(17.5) },
                     "gpus": [{
                         "index": 0, "util": 78, "temp": 46.0, "power": 210.0,
@@ -533,10 +532,11 @@ mod tests {
             text.contains("Utilization") && text.contains("24%"),
             "missing CPU util meter: {text:?}"
         );
-        // r13: Temp resolves from cpu_ccd (max); the engine reports no
-        // CPU power/clock fields, so those stats never render.
+        // r14: Temp resolves from cpu_temp (host hwmon k10temp/coretemp);
+        // the engine reports no CPU power/clock fields, so those stats
+        // never render. cpu_ccd is per-CCD utilization, not temperature.
         assert!(
-            text.contains("Temp 52\u{b0}C"),
+            text.contains("Temp 54\u{b0}C"),
             "missing CPU temp: {text:?}"
         );
         assert!(

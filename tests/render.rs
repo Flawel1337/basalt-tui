@@ -3083,8 +3083,9 @@ fn r13_logs_scroll_keys_drive_window_content() {
 /// entirely (no `n/a`).
 #[test]
 fn r13_hardware_cpu_panel_head_meter_no_cores_sub() {
-    // Resolved sources: head + utilization meter render.
+    // Resolved sources: head + utilization meter + Temp stat render.
     let mut app = populated_app();
+    app.active_instance_mut().cpu_temp = Some(54.0);
     app.view = View::Hardware;
     let text = buf_text(&render(&mut app, 120, 48));
     assert!(text.contains("CPU — Test CPU"), "CPU head missing: {text}");
@@ -3092,6 +3093,7 @@ fn r13_hardware_cpu_panel_head_meter_no_cores_sub() {
         text.contains("Utilization") && text.contains("35%"),
         "CPU utilization meter missing: {text}"
     );
+    assert!(text.contains("Temp 54°C"), "cpu_temp stat missing: {text}");
     assert!(
         !text.contains(" cores"),
         "redundant cores sub-line leaked: {text}"
@@ -3100,14 +3102,15 @@ fn r13_hardware_cpu_panel_head_meter_no_cores_sub() {
         !text.contains("n/a"),
         "unresolvable CPU stats leaked as n/a: {text}"
     );
-    // Unresolved sources: the meter drops, the Temp stat renders from
-    // cpu_ccd (max of the CCD temps).
+    // Unresolved sources: the meter drops; the Temp stat renders from
+    // `cpu_temp` (host hwmon k10temp/coretemp — r14: cpu_ccd is per-CCD
+    // utilization, not temperature).
     let mut bare = populated_app();
     {
         let inst = bare.active_instance_mut();
         inst.cpu_name = None;
         inst.cpu_util = None;
-        inst.cpu_ccd = vec![48.0, 52.0];
+        inst.cpu_temp = Some(52.0);
     }
     bare.view = View::Hardware;
     let text = buf_text(&render(&mut bare, 120, 48));
@@ -3115,14 +3118,21 @@ fn r13_hardware_cpu_panel_head_meter_no_cores_sub() {
         !text.contains("Utilization"),
         "meter rendered without a source: {text}"
     );
-    assert!(
-        text.contains("Temp 52°C"),
-        "cpu_ccd temp stat missing: {text}"
-    );
+    assert!(text.contains("Temp 52°C"), "cpu_temp stat missing: {text}");
     assert!(
         !text.contains(" cores") && !text.contains("n/a"),
         "discipline leaked in the bare CPU panel: {text}"
     );
+    // Graceful drop: no hwmon sensor -> no CPU Temp stat, no `n/a`.
+    let mut no_sensor = populated_app();
+    no_sensor.active_instance_mut().cpu_temp = None;
+    no_sensor.view = View::Hardware;
+    let text = buf_text(&render(&mut no_sensor, 120, 48));
+    assert!(
+        text.contains("CPU — Test CPU") && text.contains("Utilization"),
+        "CPU head/meter dropped without temp: {text}"
+    );
+    assert!(!text.contains("n/a"), "temp drop leaked n/a: {text}");
 }
 
 /// r13: Memory head dedup — the panel title carries "Memory", so the

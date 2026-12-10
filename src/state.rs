@@ -246,12 +246,18 @@ pub struct Instance {
     pub driver: Option<String>,
     pub cuda: Option<String>,
     pub ram_type: Option<String>,
-    /// r11: dynamic CPU detail — per-CCD temperatures (the CPU-panel
-    /// temp stat renders their max), plus defensive power/clock keys the
-    /// engine may start reporting (placeholder until then).
+    /// r11: dynamic CPU detail — per-CCD UTILIZATION (r14: not
+    /// temperatures; the CPU-panel temp stat renders `cpu_temp` from the
+    /// host hwmon instead), plus defensive power/clock keys the engine
+    /// may start reporting (placeholder until then).
     pub cpu_ccd: Vec<f64>,
     pub cpu_power: Option<f64>,
     pub cpu_clock_ghz: Option<f64>,
+    /// r14: CPU package temperature (°C) — the engine reports no CPU
+    /// temp field, so this falls back to the host hwmon (k10temp /
+    /// coretemp); `None` when no CPU sensor resolves (the Temp stat
+    /// then drops, per the no-`n/a` policy).
+    pub cpu_temp: Option<f64>,
     /// r11: swap meter inputs (top-level `/metrics` `swap` object; the
     /// row renders with `n/a` placeholders while the engine reports
     /// none).
@@ -303,6 +309,7 @@ impl Instance {
             cuda: None,
             ram_type: None,
             cpu_ccd: Vec::new(),
+            cpu_temp: None,
             cpu_power: None,
             cpu_clock_ghz: None,
             swap_used: None,
@@ -505,7 +512,9 @@ impl App {
                 .and_then(|x| x.as_str())
                 .map(str::to_string);
         }
-        // r11: dynamic CPU detail (per-CCD temps + defensive power/clock).
+        // r11: dynamic CPU detail (per-CCD utilization + defensive
+        // power/clock); r14: cpu_temp from the engine field when present,
+        // else the host hwmon fallback.
         if let Some(h) = v.get("hardware") {
             inst.cpu_ccd = h
                 .get("cpu_ccd")
@@ -514,6 +523,10 @@ impl App {
                 .unwrap_or_default();
             inst.cpu_power = h.get("cpu_power").and_then(|x| x.as_f64());
             inst.cpu_clock_ghz = h.get("cpu_clock_ghz").and_then(|x| x.as_f64());
+            inst.cpu_temp = h
+                .get("cpu_temp")
+                .and_then(|x| x.as_f64())
+                .or_else(host_cpu_temp);
             inst.ram_experts_bytes = h
                 .get("ram_parts")
                 .and_then(|p| p.get("experts"))
@@ -989,9 +1002,101 @@ pub fn host_swap() -> Option<(f64, f64)> {
     parse_meminfo_swap(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
+/// r14: CPU package temperature from the host hwmon — the engine reports
+/// no CPU temp field, so scan /sys/class/hwmon and prefer the AMD
+/// (k10temp) / Intel (coretemp) package sensors; millidegrees -> °C.
+/// `None` when no CPU sensor resolves (the Temp stat then drops, per the
+/// no-`n/a` policy).
+pub fn host_cpu_temp() -> Option<f64> {
+    let mut cands: Vec<(String, Option<i64>)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/class/hwmon") {
+        for e in entries.flatten() {
+            let path = e.path();
+            let name = std::fs::read_to_string(path.join("name"))
+                .ok()
+                .map(|s| s.trim().to_string());
+            let temp = std::fs::read_to_string(path.join("temp1_input"))
+                .ok()
+                .and_then(|s| s.trim().parse::<i64>().ok());
+            if let Some(n) = name {
+                cands.push((n, temp));
+            }
+        }
+    }
+    parse_hwmon_cpu_temp(&cands)
+}
+
+/// r14: pure sensor selection — prefer k10temp, then coretemp, then any
+/// sensor whose name contains "cpu" or "thermal"; the highest-priority
+/// candidate with a readable temp1_input wins (millidegrees -> °C).
+pub fn parse_hwmon_cpu_temp(cands: &[(String, Option<i64>)]) -> Option<f64> {
+    let rank = |n: &str| -> u8 {
+        let n = n.to_lowercase();
+        if n.contains("k10temp") {
+            0
+        } else if n.contains("coretemp") {
+            1
+        } else if n.contains("cpu") || n.contains("thermal") {
+            2
+        } else {
+            9
+        }
+    };
+    let mut best: Option<(u8, f64)> = None;
+    for (name, temp) in cands {
+        let Some(t) = temp else { continue };
+        let r = rank(name);
+        if r == 9 {
+            continue; // non-CPU sensor (nvme, NIC, wifi, ...)
+        }
+        let deg = *t as f64 / 1000.0;
+        if best.map(|(br, _)| r < br).unwrap_or(true) {
+            best = Some((r, deg));
+        }
+    }
+    best.map(|(_, deg)| deg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_hwmon_cpu_temp_prefers_k10temp() {
+        let cands = vec![
+            ("nvme".to_string(), Some(46850)),
+            ("k10temp".to_string(), Some(77375)),
+            ("r8169_0".to_string(), Some(45000)),
+        ];
+        assert_eq!(parse_hwmon_cpu_temp(&cands), Some(77.375));
+    }
+
+    #[test]
+    fn parse_hwmon_cpu_temp_coretemp_fallback() {
+        let cands = vec![
+            ("coretemp".to_string(), Some(51230)),
+            ("nvme".to_string(), Some(46850)),
+        ];
+        assert_eq!(parse_hwmon_cpu_temp(&cands), Some(51.23));
+    }
+
+    #[test]
+    fn parse_hwmon_cpu_temp_none_when_no_cpu_sensor() {
+        let cands = vec![
+            ("nvme".to_string(), Some(46850)),
+            ("iwlwifi_1".to_string(), Some(49000)),
+        ];
+        assert_eq!(parse_hwmon_cpu_temp(&cands), None);
+    }
+
+    #[test]
+    fn parse_hwmon_cpu_temp_skips_unreadable() {
+        let cands = vec![
+            ("k10temp".to_string(), None),
+            ("coretemp".to_string(), Some(60000)),
+        ];
+        assert_eq!(parse_hwmon_cpu_temp(&cands), Some(60.0));
+    }
 
     #[test]
     fn ring_push_evicts_oldest() {
