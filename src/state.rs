@@ -14,6 +14,10 @@ pub const MAX_RETAINED_REQUESTS: usize = 500;
 /// r6: rows scrolled per PageUp/PageDown in the requests table.
 pub const REQ_PAGE: usize = 10;
 
+/// r13: lines scrolled per PageUp/PageDown in the logs stream (same
+/// page size as the requests table).
+pub const LOG_PAGE: usize = 10;
+
 /// Fixed-capacity FIFO ring buffer: `push` evicts the oldest when full.
 #[derive(Debug, Clone)]
 pub struct Ring<T> {
@@ -387,6 +391,10 @@ pub struct App {
     /// r6: requests-table scroll window — index of the first visible row
     /// into the filtered request list (clamped to the viewport at draw).
     pub req_scroll: usize,
+    /// r13: logs-stream scroll window — index of the first visible line
+    /// into the filtered log buffer (clamped to the viewport at draw);
+    /// mirrors the r6 requests-table scroll pattern.
+    pub log_scroll: usize,
     /// Request filter text (edited with `/`).
     pub filter: String,
     /// True while the filter input is being edited.
@@ -409,6 +417,7 @@ impl App {
             status: None,
             help: false,
             req_scroll: 0,
+            log_scroll: 0,
             filter: String::new(),
             filtering: false,
             log_filter: LogFilter::All,
@@ -516,10 +525,19 @@ impl App {
                 .and_then(|x| x.as_f64());
         }
         // r11: swap meter inputs — top-level `swap` object when the
-        // engine reports one (`null`/absent keeps the `n/a` placeholders).
+        // engine reports one. r13: when the engine reports `swap: null`
+        // (or omits it), fall back to host /proc/meminfo (the TUI runs
+        // on the engine host) so the swap meter renders real numbers;
+        // placeholder discipline keeps the row when neither resolves.
         if let Some(s) = v.get("swap").and_then(|s| s.as_object()) {
             inst.swap_used = s.get("used").and_then(|x| x.as_f64());
             inst.swap_total = s.get("total").and_then(|x| x.as_f64());
+        }
+        if inst.swap_total.is_none()
+            && let Some((used, total)) = host_swap()
+        {
+            inst.swap_used = Some(used);
+            inst.swap_total = Some(total);
         }
         // r7: accumulate across polls — `/metrics` serves only the most
         // recent ~12 requests per poll, so merge each poll into the
@@ -738,6 +756,31 @@ impl App {
         self.dirty = true;
     }
 
+    /// r13: scroll the logs-stream window by `delta` lines (negative =
+    /// toward older/top; the stream keeps newest-last). Clamped to the
+    /// filtered buffer length so the offset always names a real line;
+    /// the renderer further clamps to the visible viewport when it draws.
+    pub fn scroll_logs(&mut self, delta: isize) {
+        let len = self.filtered_log_lines().len();
+        let max = len.saturating_sub(1);
+        let next = (self.log_scroll as isize + delta).clamp(0, max as isize);
+        self.log_scroll = next as usize;
+        self.dirty = true;
+    }
+
+    /// r13: jump the logs stream to the top (oldest) line.
+    pub fn scroll_logs_top(&mut self) {
+        self.log_scroll = 0;
+        self.dirty = true;
+    }
+
+    /// r13: jump the logs stream to the bottom (newest) line.
+    pub fn scroll_logs_bottom(&mut self) {
+        let len = self.filtered_log_lines().len();
+        self.log_scroll = len.saturating_sub(1);
+        self.dirty = true;
+    }
+
     /// Log lines passing the active filter.
     pub fn filtered_log_lines(&self) -> Vec<&serde_json::Map<String, Value>> {
         let Some(logs) = &self.active_instance().logs else {
@@ -910,6 +953,40 @@ fn extract_requests(v: &Value) -> Vec<RequestInfo> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// r13: parse SwapTotal/SwapFree (kB values) out of /proc/meminfo text
+/// into `(used, total)` bytes — the host-swap fallback for the engine's
+/// null `swap` field. Returns `None` when either value is missing or no
+/// swap is configured (total <= 0), so callers keep placeholder
+/// discipline.
+pub fn parse_meminfo_swap(text: &str) -> Option<(f64, f64)> {
+    let mut total: Option<f64> = None;
+    let mut free: Option<f64> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("SwapTotal:") {
+            total = rest
+                .split_whitespace()
+                .next()
+                .and_then(|x| x.parse::<f64>().ok());
+        } else if let Some(rest) = line.strip_prefix("SwapFree:") {
+            free = rest
+                .split_whitespace()
+                .next()
+                .and_then(|x| x.parse::<f64>().ok());
+        }
+    }
+    let (t, f) = (total?, free?);
+    if !t.is_finite() || t <= 0.0 {
+        return None;
+    }
+    Some(((t - f) * 1024.0, t * 1024.0))
+}
+
+/// r13: host swap `(used, total)` in bytes from /proc/meminfo — `None`
+/// when the file is unreadable or no swap is configured.
+pub fn host_swap() -> Option<(f64, f64)> {
+    parse_meminfo_swap(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
 #[cfg(test)]
@@ -1120,5 +1197,89 @@ mod tests {
             ErrKind::Unauthorized
         );
         assert_eq!(classify_err("network: connection refused"), ErrKind::Other);
+    }
+
+    /// r13: logs-stream scrolling mirrors the r6 requests pattern —
+    /// delta steps, page-sized steps via LOG_PAGE, Home/End jumps, and
+    /// the offset stays clamped to a real line.
+    #[test]
+    fn logs_scroll_state_mirrors_requests() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        let logs = serde_json::json!({"lines": [
+            {"id": 1, "lvl": "info", "msg": "a"},
+            {"id": 2, "lvl": "warn", "msg": "b"},
+            {"id": 3, "lvl": "error", "msg": "c"}
+        ]});
+        app.apply_logs(0, &logs);
+        assert_eq!(app.log_scroll, 0);
+        // Down steps toward newer; clamped at the last real line.
+        app.scroll_logs(1);
+        assert_eq!(app.log_scroll, 1);
+        app.scroll_logs_bottom();
+        assert_eq!(app.log_scroll, 2);
+        // Over-scroll past either end clamps.
+        app.scroll_logs(5);
+        assert_eq!(app.log_scroll, 2);
+        app.scroll_logs_top();
+        assert_eq!(app.log_scroll, 0);
+        app.scroll_logs(-5);
+        assert_eq!(app.log_scroll, 0);
+        // Page step size matches the requests table.
+        assert_eq!(LOG_PAGE, REQ_PAGE);
+        app.scroll_logs(LOG_PAGE as isize);
+        assert_eq!(app.log_scroll, 2); // clamped to len - 1
+    }
+
+    /// r13: the swap fallback parses SwapTotal/SwapFree (kB) into bytes
+    /// and rejects hosts without configured swap.
+    #[test]
+    fn meminfo_swap_parsing() {
+        let text = "MemTotal:       16000000 kB\nSwapTotal:      65754108 kB\nSwapFree:       64274768 kB\n";
+        let (used, total) = parse_meminfo_swap(text).expect("swap resolves");
+        assert_eq!(total, 65754108.0 * 1024.0);
+        assert_eq!(used, (65754108.0 - 64274768.0) * 1024.0);
+        // No swap configured -> unresolvable (placeholder discipline).
+        assert!(parse_meminfo_swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n").is_none());
+        // Missing fields -> unresolvable.
+        assert!(parse_meminfo_swap("MemTotal: 16000000 kB\n").is_none());
+    }
+
+    /// r13: apply_metrics falls back to host /proc/meminfo when the
+    /// engine reports `swap: null` — the swap meter inputs resolve to
+    /// real numbers on swap-configured hosts and stay None elsewhere.
+    #[test]
+    fn apply_metrics_swap_proc_fallback() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        app.apply_metrics(
+            0,
+            &serde_json::json!({
+                "hardware": { "cpu": 10.0 },
+                "swap": null
+            }),
+        );
+        let inst = app.active_instance();
+        match host_swap() {
+            Some((used, total)) => {
+                assert_eq!(inst.swap_used, Some(used));
+                assert_eq!(inst.swap_total, Some(total));
+            }
+            // No host swap -> placeholder discipline keeps them None.
+            None => {
+                assert_eq!(inst.swap_used, None);
+                assert_eq!(inst.swap_total, None);
+            }
+        }
+        // Engine-reported swap wins over the host fallback.
+        let mut app2 = App::new(vec![Instance::new("t", "http://x")]);
+        app2.apply_metrics(
+            0,
+            &serde_json::json!({
+                "hardware": { "cpu": 10.0 },
+                "swap": { "used": 1024.0, "total": 4096.0 }
+            }),
+        );
+        let inst2 = app2.active_instance();
+        assert_eq!(inst2.swap_used, Some(1024.0));
+        assert_eq!(inst2.swap_total, Some(4096.0));
     }
 }
