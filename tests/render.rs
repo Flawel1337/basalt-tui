@@ -1120,9 +1120,9 @@ fn experts_map_grid_and_stride_caption() {
     );
     // Inline legend strip: dot markers per cell state (r10).
     for expected in [
-        "\u{2022} recent lookup",
-        "\u{2022} in VRAM",
-        "\u{2022} offloaded / RAM",
+        "\u{25cf} recent lookup",
+        "\u{25cf} in VRAM",
+        "\u{25cf} offloaded / RAM",
     ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
@@ -1173,7 +1173,7 @@ fn experts_map_empty_caption_only() {
     );
     // Wide: the inline legend strip still shows above the caption.
     assert!(
-        text.contains("\u{2022} recent lookup"),
+        text.contains("\u{25cf} recent lookup"),
         "empty legend strip missing"
     );
 }
@@ -1239,7 +1239,7 @@ fn hardware_panel_renders_mockup_composition_r11() {
         "GPU model-name head missing: {text:?}"
     );
     assert!(
-        text.contains("TestArch · driver 555.00 · CUDA 12.9"),
+        text.contains("driver 555.00 · CUDA 12.9"),
         "GPU sub-line missing: {text:?}"
     );
     // Labelled meter bars.
@@ -1251,19 +1251,23 @@ fn hardware_panel_renders_mockup_composition_r11() {
         text.contains("VRAM — 58.6 / 78.1KiB") && text.contains("75%"),
         "VRAM meter missing: {text:?}"
     );
-    // Gauges use the filled-vs-unfilled cube pattern.
+    // r13: gauges use the Slots-tab bracketed fluid bar pattern.
     assert!(
-        text.contains('\u{25b0}') && text.contains('\u{25b1}'),
-        "cube meters missing"
+        text.contains('\u{2588}') && text.contains('\u{2591}'),
+        "fluid bar meters missing"
     );
-    // Stats grid: Temp / Power (used/limit) / Core clock / Fan.
+    // Stats grid: resolved stats only (Temp / Power / Core clock); the
+    // engine reports no fan field, so the fan segment drops (r13).
     assert!(text.contains("64\u{b0}C"), "tight temp missing: {text:?}");
     assert!(text.contains("320 / 400W"), "tight power missing: {text:?}");
     assert!(
         text.contains("Core clock 1800 MHz"),
         "core clock stat missing: {text:?}"
     );
-    assert!(text.contains("Fan 42%"), "fan stat missing: {text:?}");
+    assert!(
+        !text.contains("Fan"),
+        "unresolvable fan stat leaked: {text:?}"
+    );
     // Tight units: no spaced value-unit leaks.
     assert!(!text.contains(" \u{b0}C"), "spaced temp leaked: {text:?}");
 }
@@ -1299,10 +1303,10 @@ fn hardware_width_smoke_no_overflow_dashboard() {
             text.contains("Test GPU 0"),
             "hardware panel missing at {width} cols"
         );
-        // Cube meters + values render at every width.
+        // r13 fluid bracketed bars + values render at every width.
         assert!(
-            text.contains('\u{25b0}'),
-            "cube meters missing at {width} cols"
+            text.contains('\u{2588}'),
+            "fluid bars missing at {width} cols"
         );
         // Worst-case value strings render fully at every width (tight units).
         assert!(text.contains("87%"), "util percent lost at {width} cols");
@@ -1336,7 +1340,8 @@ fn render_hardware(width: u16, height: u16, app: &App) -> Buffer {
 fn hardware_mockup_meters_and_stats_grid() {
     let buf = render_hardware(120, 12, &populated_app());
     let lines = buf_rows(&buf, 120);
-    // Each labelled meter row is followed by its cube-meter bar row.
+    // Each labelled meter row is followed by its fluid-bar row (r13:
+    // Slots-tab bracketed style).
     for label in ["GPU utilization", "VRAM — 58.6 / 78.1KiB"] {
         let row = lines
             .iter()
@@ -1344,12 +1349,12 @@ fn hardware_mockup_meters_and_stats_grid() {
             .unwrap_or_else(|| panic!("{label} row missing"));
         let idx = lines.iter().position(|l| l == row).expect("row index");
         assert!(
-            !row.contains('\u{25b0}') && !row.contains('\u{25b1}'),
+            !row.contains('\u{2588}') && !row.contains('\u{2591}'),
             "{label} label row must not carry meter glyphs: {row:?}"
         );
         let bar = &lines[idx + 1];
         assert!(
-            bar.contains('\u{25b0}') && bar.contains('\u{25b1}'),
+            bar.contains('\u{2588}') && bar.contains('\u{2591}'),
             "{label} meter bar missing: {bar:?}"
         );
     }
@@ -1359,16 +1364,19 @@ fn hardware_mockup_meters_and_stats_grid() {
         .find(|l| l.contains("GPU utilization"))
         .expect("util row");
     assert!(util_row.contains("87%"), "util value missing: {util_row:?}");
-    // Stats grid: one row, four column-aligned cells, tight units.
+    // Stats grid: one row, column-aligned cells (resolved stats only —
+    // r13: the fan segment drops), tight units.
     let stats = lines
         .iter()
         .find(|l| l.contains("Temp"))
         .expect("stats row");
     assert!(
-        stats.contains("320 / 400W")
-            && stats.contains("Core clock 1800 MHz")
-            && stats.contains("Fan 42%"),
+        stats.contains("320 / 400W") && stats.contains("Core clock 1800 MHz"),
         "stats grid incomplete: {stats:?}"
+    );
+    assert!(
+        !stats.contains("Fan"),
+        "unresolvable fan stat leaked: {stats:?}"
     );
     // Tight units: no spaced value-unit leaks.
     let text = buf_text(&buf);
@@ -1392,7 +1400,7 @@ fn hardware_narrow_keeps_composition() {
         "narrow: meters lost: {text:?}"
     );
     assert!(
-        text.contains("Temp") && text.contains('\u{25b0}'),
+        text.contains("Temp") && text.contains('\u{2588}'),
         "narrow: stats/meter lost: {text:?}"
     );
     for line in &lines {
@@ -1484,9 +1492,9 @@ fn experts_map_blocks_glyph_mode() {
     let text = buf_text(&render(&mut app, 120, 32));
     // Inline legend strip: dot markers per cell state (r10).
     for expected in [
-        "\u{2022} recent lookup",
-        "\u{2022} in VRAM",
-        "\u{2022} offloaded / RAM",
+        "\u{25cf} recent lookup",
+        "\u{25cf} in VRAM",
+        "\u{25cf} offloaded / RAM",
     ] {
         assert!(text.contains(expected), "legend strip {expected:?} missing");
     }
@@ -2512,7 +2520,7 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         wide_rows
             .iter()
-            .any(|l| l.contains("\u{2022} recent lookup") && !l.contains("experts sampled")),
+            .any(|l| l.contains("\u{25cf} recent lookup") && !l.contains("experts sampled")),
         "wide inline legend strip missing"
     );
     // Narrow (inner 40 < 60): no standalone strip; caption carries the
@@ -2527,7 +2535,7 @@ fn experts_map_v11_heat_emergency_legend() {
     assert!(
         !narrow_rows
             .iter()
-            .any(|l| { l.contains("\u{2022} recent lookup") && !l.contains("experts sampled") }),
+            .any(|l| { l.contains("\u{25cf} recent lookup") && !l.contains("experts sampled") }),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     // Empty map degrades to caption-only (no panic).
@@ -2768,9 +2776,10 @@ fn legend_line(buf: &Buffer, width: u16) -> String {
     buf_rows(buf, width).get(2).cloned().unwrap_or_default()
 }
 
-/// r10 task 2: dot-marker legend — `• <name>` per cell state (dot in the
-/// state hue, name in text); inline at inner >= 60, folded into the
-/// caption below that; no block glyphs in the legend row.
+/// r10 task 2 + r13: bigger-dot legend — `● <name>` per cell state
+/// (dot in the state hue, name in text); inline at inner >= 60,
+/// folded into the caption below that; no block glyphs in the legend
+/// row.
 #[test]
 fn experts_map_dot_legend() {
     let app = experts_fixture(10240, 10240);
@@ -2781,7 +2790,7 @@ fn experts_map_dot_legend() {
     let legend = legend_line(&wide, 120);
     for name in ["recent lookup", "in VRAM", "offloaded / RAM"] {
         assert!(
-            legend.contains(&format!("\u{2022} {name}")),
+            legend.contains(&format!("\u{25cf} {name}")),
             "legend missing dot marker for {name}: {legend}"
         );
     }
@@ -2799,7 +2808,7 @@ fn experts_map_dot_legend() {
     let row = &wide.content()[2 * 120_usize..3 * 120_usize];
     let dots: Vec<_> = row
         .iter()
-        .filter(|c| c.symbol() == "\u{2022}")
+        .filter(|c| c.symbol() == "\u{25cf}")
         .map(|c| c.fg)
         .collect();
     assert_eq!(dots.len(), 3, "expected 3 legend dots, got {}", dots.len());
@@ -2815,13 +2824,13 @@ fn experts_map_dot_legend() {
     let narrow = render_experts_panel(50, 14, &app);
     let narrow_rows = buf_rows(&narrow, 50);
     assert!(
-        !legend_line(&narrow, 50).contains("\u{2022} recent lookup"),
+        !legend_line(&narrow, 50).contains("\u{25cf} recent lookup"),
         "narrow should fold the legend into the caption, not a standalone strip"
     );
     assert!(
         narrow_rows
             .iter()
-            .any(|l| l.contains("\u{2022} recent lookup")),
+            .any(|l| l.contains("\u{25cf} recent lookup")),
         "narrow caption missing the folded dot legend"
     );
 }

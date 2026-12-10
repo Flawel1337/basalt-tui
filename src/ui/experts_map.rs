@@ -19,11 +19,11 @@
 //! - Adaptive coverage (v11, kept): grid rows adapt to the panel zone
 //!   height (min 3, max 8); experts are stride-sampled evenly so
 //!   shown ≈ rows × inner cols.
-//! - Inline legend strip (v13 dot markers): one thin row of `• <name>`
-//!   markers per cell state (dot in the state hue, name in text —
-//!   `• recent lookup · • in VRAM · • offloaded / RAM`, no block
-//!   glyphs) above the map when the inner width is ≥ 60 cols; narrower
-//!   maps fold the legend into the caption.
+//! - Inline legend strip (v13 dot markers, r13 bigger glyphs): one
+//!   thin row of `● <name>` markers per cell state (dot in the state
+//!   hue, name in text — `● recent lookup · ● in VRAM · ● offloaded /
+//!   RAM`, no block glyphs) above the map when the inner width is
+//!   ≥ 60 cols; narrower maps fold the legend into the caption.
 //! - Glyph size + row density (v13 owner add-on): idle field glyphs use
 //!   the FILLED hexagon (bigger read; states differ by fg hue only — no
 //!   bg fills); grid rows pack contiguously — no blank spacer rows
@@ -153,9 +153,10 @@ pub fn tint_of(base: Color, accent: Color, amount: f64) -> Color {
     Color::Rgb(mix(b0, a0), mix(b1, a1), mix(b2, a2))
 }
 
-/// r10: dot-marker legend — `• <name>` per cell state (dot in the
-/// state hue, name in text); the shared legend encoding used by the
-/// inline strip (wide) and the caption fold (narrow). No block glyphs.
+/// r13: bigger-dot legend — `● <name>` per cell state (bigger circle
+/// glyph in the state hue, name in text; r10's thin • markers read too
+/// small); the shared legend encoding used by the inline strip (wide)
+/// and the caption fold (narrow). No block glyphs.
 fn state_legend_spans(t: &Theme) -> Vec<Span<'static>> {
     let states = [
         ("recent lookup", t.ember),
@@ -167,15 +168,16 @@ fn state_legend_spans(t: &Theme) -> Vec<Span<'static>> {
         if i > 0 {
             spans.push(Span::styled(" · ", Style::new().fg(t.dim)));
         }
-        // Dots carry the full state hue (brighter, still just • markers).
-        spans.push(Span::styled("• ", Style::new().fg(hue)));
+        // Bigger circle markers carry the full state hue (r13: the
+        // thin • dots read too small at a glance).
+        spans.push(Span::styled("● ", Style::new().fg(hue)));
         spans.push(Span::styled(name, Style::new().fg(t.fg)));
     }
     spans
 }
 
-/// v13: inline legend strip — one thin row of `• <name>` dot markers
-/// above the map (shown when the inner width is ≥ [`LEGEND_MIN_INNER`]).
+/// v13: inline legend strip — one thin row of `● <name>` bigger-dot
+/// markers above the map (shown when the inner width is ≥ [`LEGEND_MIN_INNER`]).
 fn legend_strip_line(t: &Theme) -> Line<'static> {
     Line::from(state_legend_spans(t))
 }

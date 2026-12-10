@@ -1,19 +1,20 @@
 //! HARDWARE tab (r11 mockup fidelity): the composition mirrors
 //! `mockups/hardware.html` — a full-width GPU panel whose head carries
-//! the GPU MODEL NAME with an architecture · driver · CUDA sub-line,
+//! the GPU MODEL NAME with a resolved-segments sub-line (driver · CUDA),
 //! labelled meter bars ("GPU utilization — 78%", "VRAM — 13.6 / 16.3
 //! GiB — 83%") and a stats grid (Temp / Power / Core clock / Fan); CPU
 //! and Memory panels side by side (head + sub, utilization meter,
-//! stats — Memory adds the swap meter and the ram-experts / engine-RSS
-//! stats); the experts mosaic below is composed by the content band in
-//! `ui::mod` (see `experts_map`).
+//! stats — Memory adds the swap meter and the ram-experts stat); the
+//! experts mosaic below is composed by the content band in `ui::mod`
+//! (see `experts_map`).
 //!
-//! r8/r9/r11 discipline: every mockup slot renders — unreported engine
-//! fields fall back to `n/a` / em-dash placeholders so rows NEVER drop
-//! (e.g. GPU fan, CPU power/clock and swap while the engine reports
-//! none). Trim order on short panels drops the least important rows
-//! first (stats, then meter pairs, then the sub-line; the head always
-//! survives).
+//! r13 discipline: unresolvable sources DROP their segment (no `n/a`
+//! strings) — the engine reports no GPU-architecture, no CPU
+//! power/clock and no fan field, so those never render; the swap meter
+//! falls back to host /proc/meminfo when the engine reports `swap:
+//! null`. Trim order on short panels drops the least important
+//! segments first (stats, then meter pairs, then the sub-line; the
+//! head always survives) and keeps meter pairs intact.
 
 use ratatui::{
     Frame,
@@ -27,11 +28,6 @@ use crate::format;
 use crate::state::{App, GpuInfo, Instance};
 use crate::ui::theme::Theme;
 use crate::ui::widgets;
-
-/// r11: placeholder for a word-slot the engine does not report
-/// (architecture, RAM type). Numeric slots keep the em-dash convention
-/// of the `format::*` helpers.
-const NA: &str = "n/a";
 
 pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16) {
     // r3/r11: full-width GPU detail panel (the CPU/Memory side panels
@@ -67,112 +63,101 @@ pub fn render(app: &App, area: Rect, f: &mut Frame, t: &Theme, _term_height: u16
         if used >= avail {
             break;
         }
-        let block = gpu_block(g, inst, width, t);
-        let room = avail - used;
-        // Block shape: head, sub, util meter (2), VRAM meter (2), stats.
-        // Keep-boundaries trim pair-aware: 7 full, 6 no stats, 4 no VRAM
-        // pair, 2 head+sub only, 1 head only.
-        let keep = if room >= 7 {
-            7
-        } else if room >= 6 {
-            6
-        } else if room >= 4 {
-            4
-        } else if room >= 2 {
-            2
-        } else {
-            1
-        };
-        lines.extend(block.into_iter().take(keep));
-        used += keep;
+        // r13: segment-wise packing keeps meter pairs intact while
+        // trimming on short panels — least important segments drop
+        // first (stats, then meters, then the sub-line); the head
+        // always survives.
+        for seg in gpu_segments(g, inst, width, t) {
+            if used + seg.len() > avail {
+                break;
+            }
+            used += seg.len();
+            lines.extend(seg);
+        }
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// r11: one GPU's mockup block — head (model name), sub-line
-/// (architecture · driver · CUDA), the two labelled meter bars and the
-/// stats grid row (Temp / Power / Core clock / Fan).
-fn gpu_block(g: &GpuInfo, inst: &Instance, width: usize, t: &Theme) -> Vec<Line<'static>> {
-    let mut lines = Vec::with_capacity(7);
+/// r13: one GPU's mockup block as trimmable segments — head (model
+/// name), sub-line (RESOLVED segments only: driver · CUDA), the two
+/// labelled meter bars and the stats grid. Unresolvable segments drop
+/// entirely (r13 policy: unresolvable → remove, never `n/a`); the head
+/// keeps a composed fallback when the engine reports no name.
+fn gpu_segments(g: &GpuInfo, inst: &Instance, width: usize, t: &Theme) -> Vec<Vec<Line<'static>>> {
+    let mut segs: Vec<Vec<Line<'static>>> = Vec::with_capacity(5);
     // Head: the GPU model name (the owner's r11 ask) — fallback keeps
     // the slot composed when the engine reports no name.
     let name = g.name.clone().unwrap_or_else(|| format!("GPU {}", g.index));
-    lines.push(Line::from(Span::styled(
+    segs.push(vec![Line::from(Span::styled(
         name,
         Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
-    )));
-    // Sub-line: architecture · driver · CUDA — each slot degrades to
-    // `n/a` so the line never drops.
-    let sub = [
-        g.arch.clone().unwrap_or_else(|| NA.to_string()),
-        inst.driver
-            .as_ref()
-            .map(|d| format!("driver {d}"))
-            .unwrap_or_else(|| NA.to_string()),
-        inst.cuda
-            .as_ref()
-            .map(|c| format!("CUDA {c}"))
-            .unwrap_or_else(|| NA.to_string()),
+    ))]);
+    // Sub-line: resolved segments only — the engine reports no GPU
+    // architecture field, so that segment drops instead of showing
+    // `n/a` (r13 policy). The line drops entirely when nothing
+    // resolves.
+    let sub: Vec<String> = [
+        inst.driver.as_ref().map(|d| format!("driver {d}")),
+        inst.cuda.as_ref().map(|c| format!("CUDA {c}")),
     ]
-    .join(" \u{00b7} ");
-    lines.push(Line::from(Span::styled(sub, Style::new().fg(t.dim))));
-    // Labelled meter bars: "GPU utilization — 78%" and the VRAM pair.
-    lines.extend(meter_lines(
-        "GPU utilization".to_string(),
-        g.util
-            .map(format::percent)
-            .unwrap_or_else(|| NA.to_string()),
-        g.util.map(|u| u / 100.0),
-        t.accent,
-        width,
-        t,
-    ));
-    let vram_frac = match (g.mem_used, g.mem_total) {
-        (Some(u), Some(tt)) if tt > 0.0 => Some(u / tt),
-        _ => None,
-    };
-    let vram_label = match (g.mem_used, g.mem_total) {
-        (Some(_), Some(_)) => format!("VRAM \u{2014} {}", format::mem(g.mem_used, g.mem_total)),
-        _ => "VRAM \u{2014} n/a".to_string(),
-    };
-    lines.extend(meter_lines(
-        vram_label,
-        vram_frac
-            .map(|f| format::percent(f * 100.0))
-            .unwrap_or_else(|| NA.to_string()),
-        vram_frac,
-        t.mem,
-        width,
-        t,
-    ));
-    // Stats grid: Temp / Power (used/limit) / Core clock / Fan — the
-    // fan slot placeholders while the engine reports none.
-    let stats = vec![
-        ("Temp", format::temp(g.temp), t.temp),
-        ("Power", format::power(g.power, g.power_limit), t.power),
-        (
-            "Core clock",
-            g.sm_clock
-                .map(|c| format!("{c} MHz"))
-                .unwrap_or_else(|| NA.to_string()),
-            t.accent2,
-        ),
-        (
-            "Fan",
-            g.fan
-                .map(|f| format!("{f:.0}%"))
-                .unwrap_or_else(|| "\u{2014}".to_string()),
-            t.good,
-        ),
-    ];
-    lines.push(stats_line(&stats, width, t));
-    lines
+    .into_iter()
+    .flatten()
+    .collect();
+    if !sub.is_empty() {
+        segs.push(vec![Line::from(Span::styled(
+            sub.join(" \u{00b7} "),
+            Style::new().fg(t.dim),
+        ))]);
+    }
+    // Labelled meter bars: "GPU utilization — 78%" and the VRAM pair —
+    // each meter drops when its source does not resolve.
+    if let Some(u) = g.util {
+        segs.push(meter_lines(
+            "GPU utilization".to_string(),
+            format::percent(u),
+            u / 100.0,
+            t.accent,
+            width,
+            t,
+        ));
+    }
+    if let (Some(u), Some(tt)) = (g.mem_used, g.mem_total)
+        && tt > 0.0
+    {
+        segs.push(meter_lines(
+            format!("VRAM \u{2014} {}", format::mem(g.mem_used, g.mem_total)),
+            format::percent(u / tt * 100.0),
+            u / tt,
+            t.mem,
+            width,
+            t,
+        ));
+    }
+    // Stats grid: resolved stats only (Temp / Power / Core clock) — the
+    // engine reports no fan field, so that segment drops (r13 policy).
+    let mut stats: Vec<(&str, String, Color)> = Vec::with_capacity(3);
+    if g.temp.is_some() {
+        stats.push(("Temp", format::temp(g.temp), t.temp));
+    }
+    if g.power.is_some() || g.power_limit.is_some() {
+        stats.push(("Power", format::power(g.power, g.power_limit), t.power));
+    }
+    if let Some(c) = g.sm_clock {
+        stats.push(("Core clock", format!("{c} MHz"), t.accent2));
+    }
+    if !stats.is_empty() {
+        segs.push(vec![stats_line(&stats, width, t)]);
+    }
+    segs
 }
 
-/// r11 middle band: CPU + Memory panels side by side (1-col gutter).
+/// r13 middle band: CPU + Memory panels side by side (1-col gutter).
 /// Each panel follows the mockup head + sub + labelled meter(s) +
-/// stats-grid composition; Memory adds the swap meter and the
-/// ram-experts / engine-RSS stats.
+/// stats-grid composition; Memory adds the swap meter (engine field
+/// first, host /proc/meminfo fallback in the state layer) and the
+/// ram-experts stat. Unresolvable segments drop entirely (r13 policy:
+/// unresolvable → remove, never `n/a`) — swap alone keeps its row as
+/// an em-dash placeholder when neither source resolves.
 pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let split = Layout::horizontal([
         Constraint::Min(0),
@@ -182,159 +167,145 @@ pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     .split(area);
     let inst = app.active_instance();
     let width = crate::ui::inner(split[0]).width as usize;
-    // CPU panel: head "CPU — <model>" + "<n> cores" sub, utilization
-    // meter, Temp / Power / Clock stats (power/clock placeholder while
-    // unreported).
-    let mut lines = vec![
-        Line::from(Span::styled(
-            format!(
-                "CPU \u{2014} {}",
-                inst.cpu_name.clone().unwrap_or_else(|| NA.to_string())
-            ),
-            Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            inst.cores
-                .map(|c| format!("{c} cores"))
-                .unwrap_or_else(|| NA.to_string()),
+    // CPU panel: head "CPU — <model>" (model segment drops while the
+    // engine reports none) + "<n> cores" sub (same), utilization meter
+    // ONLY when the engine reports cpu util, and the Temp stat when
+    // cpu_ccd resolves. r13: the engine reports no CPU power/clock
+    // fields, so those stats never render (the old 3°C temp was a
+    // wrong parse).
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let head = match inst.cpu_name.clone() {
+        Some(name) => format!("CPU \u{2014} {name}"),
+        None => "CPU".to_string(),
+    };
+    lines.push(Line::from(Span::styled(
+        head,
+        Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
+    )));
+    if let Some(c) = inst.cores {
+        lines.push(Line::from(Span::styled(
+            format!("{c} cores"),
             Style::new().fg(t.dim),
-        )),
-    ];
-    lines.extend(meter_lines(
-        "Utilization".to_string(),
-        inst.cpu_util
-            .map(format::percent)
-            .unwrap_or_else(|| NA.to_string()),
-        inst.cpu_util.map(|c| c / 100.0),
-        t.accent2,
-        width,
-        t,
-    ));
-    let cpu_temp = inst
-        .cpu_ccd
-        .iter()
-        .cloned()
-        .fold(None as Option<f64>, |acc, x| Some(x.max(acc.unwrap_or(x))));
-    let cpu_stats = vec![
-        ("Temp", format::temp(cpu_temp), t.temp),
-        (
-            "Power",
-            inst.cpu_power
-                .map(|p| format!("{p:.0} W"))
-                .unwrap_or_else(|| "\u{2014}".to_string()),
-            t.power,
-        ),
-        (
-            "Clock",
-            inst.cpu_clock_ghz
-                .map(|c| format!("{c:.2} GHz"))
-                .unwrap_or_else(|| "\u{2014}".to_string()),
+        )));
+    }
+    if let Some(u) = inst.cpu_util {
+        lines.extend(meter_lines(
+            "Utilization".to_string(),
+            format::percent(u),
+            u / 100.0,
             t.accent2,
-        ),
-    ];
-    lines.push(stats_line(&cpu_stats, width, t));
+            width,
+            t,
+        ));
+    }
+    if !inst.cpu_ccd.is_empty() {
+        let cpu_temp = inst
+            .cpu_ccd
+            .iter()
+            .cloned()
+            .fold(None as Option<f64>, |acc, x| Some(x.max(acc.unwrap_or(x))));
+        lines.push(stats_line(
+            &[("Temp", format::temp(cpu_temp), t.temp)],
+            width,
+            t,
+        ));
+    }
     render_panel(split[0], "CPU", lines, f, t);
 
-    // Memory panel: head "Memory — <capacity> <type>" + "host RAM" sub,
-    // used AND swap meter bars, ram-experts / engine-RSS stats.
+    // Memory panel: r13 dedup — no "Memory —" head label (the panel
+    // title already says Memory) and no "host RAM" sub-line; the head
+    // carries the capacity info only (resolved segments; the type
+    // segment drops while the engine reports none).
     let width = crate::ui::inner(split[2]).width as usize;
-    let mut lines = vec![
-        Line::from(Span::styled(
-            format!(
-                "Memory \u{2014} {} {}",
-                inst.ram_total
-                    .map(format::size)
-                    .unwrap_or_else(|| NA.to_string()),
-                inst.ram_type.clone().unwrap_or_else(|| NA.to_string()),
-            ),
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let head_segs: Vec<String> = [inst.ram_total.map(format::size), inst.ram_type.clone()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !head_segs.is_empty() {
+        lines.push(Line::from(Span::styled(
+            head_segs.join(" "),
             Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
+        )));
+    }
+    // Used + swap meter bars — each drops while its source does not
+    // resolve, EXCEPT swap: placeholder discipline keeps the swap row
+    // (em-dash value, empty bar) when neither the engine nor the host
+    // fallback resolves.
+    if let (Some(u), Some(tt)) = (inst.ram_used, inst.ram_total)
+        && tt > 0.0
+    {
+        lines.extend(meter_lines(
+            format!(
+                "Used \u{2014} {}",
+                format::mem(inst.ram_used, inst.ram_total)
+            ),
+            format::percent(u / tt * 100.0),
+            u / tt,
+            t.mem,
+            width,
+            t,
+        ));
+    }
+    match (inst.swap_used, inst.swap_total) {
+        (Some(u), Some(tt)) if tt > 0.0 => lines.extend(meter_lines(
+            format!(
+                "Swap \u{2014} {}",
+                format::mem(inst.swap_used, inst.swap_total)
+            ),
+            format::percent(u / tt * 100.0),
+            u / tt,
+            t.power,
+            width,
+            t,
         )),
-        Line::from(Span::styled("host RAM", Style::new().fg(t.dim))),
-    ];
-    let used_frac = match (inst.ram_used, inst.ram_total) {
-        (Some(u), Some(tt)) if tt > 0.0 => Some(u / tt),
-        _ => None,
-    };
-    let used_label = match (inst.ram_used, inst.ram_total) {
-        (Some(_), Some(_)) => format!(
-            "Used \u{2014} {}",
-            format::mem(inst.ram_used, inst.ram_total)
-        ),
-        _ => "Used \u{2014} n/a".to_string(),
-    };
-    lines.extend(meter_lines(
-        used_label,
-        used_frac
-            .map(|f| format::percent(f * 100.0))
-            .unwrap_or_else(|| NA.to_string()),
-        used_frac,
-        t.mem,
-        width,
-        t,
-    ));
-    let swap_frac = match (inst.swap_used, inst.swap_total) {
-        (Some(u), Some(tt)) if tt > 0.0 => Some(u / tt),
-        _ => None,
-    };
-    let swap_label = match (inst.swap_used, inst.swap_total) {
-        (Some(_), Some(_)) => format!(
-            "Swap \u{2014} {}",
-            format::mem(inst.swap_used, inst.swap_total)
-        ),
-        _ => "Swap \u{2014} n/a".to_string(),
-    };
-    lines.extend(meter_lines(
-        swap_label,
-        swap_frac
-            .map(|f| format::percent(f * 100.0))
-            .unwrap_or_else(|| NA.to_string()),
-        swap_frac,
-        t.power,
-        width,
-        t,
-    ));
-    let mem_stats = vec![
-        (
-            "ram-experts",
-            inst.ram_experts_bytes
-                .map(format::size)
-                .unwrap_or_else(|| NA.to_string()),
-            t.ember,
-        ),
-        (
-            "engine RSS",
-            inst.engine_rss_bytes
-                .map(format::size)
-                .unwrap_or_else(|| NA.to_string()),
-            t.accent2,
-        ),
-    ];
-    lines.push(stats_line(&mem_stats, width, t));
+        _ => lines.extend(meter_lines(
+            "Swap".to_string(),
+            "\u{2014}".to_string(),
+            0.0,
+            t.power,
+            width,
+            t,
+        )),
+    }
+    // ram-experts stat — drops while the engine reports no ram_parts.
+    if let Some(exp) = inst.ram_experts_bytes {
+        lines.push(stats_line(
+            &[("ram-experts", format::size(exp), t.ember)],
+            width,
+            t,
+        ));
+    }
     render_panel(split[2], "Memory", lines, f, t);
 }
 
-/// r11: one labelled meter bar — the mockup `.hw-bar`: a dim label with
-/// the value right-aligned on one row, then the full-width cube meter
-/// beneath it. Unreported fractions keep the row (empty meter, `n/a`
-/// value).
+/// r13: one labelled meter bar — the mockup `.hw-bar`: a dim label with
+/// the value right-aligned on one row, then the fluid bracketed bar
+/// (`widgets::bar_str`, the Slots-tab style) sized to span exactly the
+/// panel inner width beneath it (respect the border; no overflow).
 fn meter_lines(
     label: String,
     value: String,
-    frac: Option<f64>,
+    frac: f64,
     color: Color,
     width: usize,
     t: &Theme,
 ) -> Vec<Line<'static>> {
-    let vw = value.chars().count();
+    // The value keeps its natural width (right-aligned via the padded
+    // label); truncate_pad would pad it to the full width and starve
+    // the label, so clip it manually instead.
+    let vw = value.chars().count().min(width);
     let label_row = Line::from(vec![
         Span::styled(
             widgets::truncate_pad(&label, width.saturating_sub(vw)),
             Style::new().fg(t.dim),
         ),
-        Span::styled(value, Style::new().fg(t.fg)),
+        Span::styled(widgets::truncate_pad(&value, vw), Style::new().fg(t.fg)),
     ]);
+    // Slots-tab bar style: bracketed fluid bar — brackets + fill span
+    // exactly the inner width (no border overflow).
     let bar_row = Line::from(Span::styled(
-        widgets::segment_meter(frac.unwrap_or(0.0), width),
+        widgets::bar_str(frac, width.saturating_sub(2), true),
         Style::new().fg(color),
     ));
     vec![label_row, bar_row]
@@ -377,8 +348,9 @@ fn render_panel(area: Rect, title: &str, lines: Vec<Line<'static>>, f: &mut Fram
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-/// r11: placeholder GPU for the no-GPU-rows-but-CPU/RAM-data case —
-/// keeps the panel composed with placeholders (rows never drop).
+/// r13: placeholder GPU for the no-GPU-rows-but-CPU/RAM-data case —
+/// keeps the panel composed; unresolvable segments drop and the head
+/// keeps its composed fallback.
 fn placeholder_gpu() -> GpuInfo {
     GpuInfo {
         index: 0,
@@ -493,10 +465,16 @@ mod tests {
             text.contains("NVIDIA GeForce RTX 5080"),
             "missing GPU model-name head: {text:?}"
         );
-        // Sub-line: architecture · driver · CUDA (arch unreported -> n/a).
+        // r13 sub-line: RESOLVED segments only — driver · CUDA. The
+        // engine reports no GPU-architecture field, so that segment is
+        // dropped (no `n/a`).
         assert!(
-            text.contains("n/a \u{00b7} driver 590.42.03 \u{00b7} CUDA 13.5"),
+            text.contains("driver 590.42.03 \u{00b7} CUDA 13.5"),
             "missing GPU sub-line: {text:?}"
+        );
+        assert!(
+            !text.contains("n/a"),
+            "unresolvable segment leaked as n/a: {text:?}"
         );
     }
 
@@ -513,13 +491,16 @@ mod tests {
             text.contains("VRAM \u{2014} 13.6 / 16.3GiB") && text.contains("83%"),
             "missing VRAM meter: {text:?}"
         );
-        // Cube meters render (filled vs unfilled).
-        assert!(text.contains('\u{25b0}'), "missing filled cubes: {text:?}");
+        // r13: Slots-tab bracketed fluid bars (widgets::bar_str) —
+        // brackets + filled/unfilled fluid glyphs, not cube segments.
         assert!(
-            text.contains('\u{25b1}'),
-            "missing unfilled cubes: {text:?}"
+            text.contains('[') && text.contains(']'),
+            "missing bracketed bar: {text:?}"
         );
-        // Stats grid: Temp / Power (used/limit) / Core clock / Fan.
+        assert!(text.contains('\u{2588}'), "missing filled bar: {text:?}");
+        assert!(text.contains('\u{2591}'), "missing unfilled bar: {text:?}");
+        // Stats grid: resolved stats only (Temp / Power / Core clock);
+        // the engine reports no fan field, so the fan segment drops.
         assert!(
             text.contains("Temp 46\u{b0}C"),
             "missing temp stat: {text:?}"
@@ -532,8 +513,10 @@ mod tests {
             text.contains("Core clock 2880 MHz"),
             "missing core-clock stat: {text:?}"
         );
-        // Fan unreported -> placeholder, row never drops.
-        assert!(text.contains("Fan \u{2014}"), "missing fan stat: {text:?}");
+        assert!(
+            !text.contains("Fan"),
+            "unresolvable fan stat leaked: {text:?}"
+        );
     }
 
     #[test]
@@ -546,19 +529,20 @@ mod tests {
             "missing CPU head: {text:?}"
         );
         assert!(text.contains("12 cores"), "missing cores sub: {text:?}");
-        // Utilization meter.
+        // Utilization meter (hardware.cpu resolves).
         assert!(
             text.contains("Utilization") && text.contains("24%"),
             "missing CPU util meter: {text:?}"
         );
-        // Stats: Temp from cpu_ccd max; Power/Clock unreported -> em dash.
+        // r13: Temp resolves from cpu_ccd (max); the engine reports no
+        // CPU power/clock fields, so those stats never render.
         assert!(
             text.contains("Temp 52\u{b0}C"),
             "missing CPU temp: {text:?}"
         );
         assert!(
-            text.contains("Power \u{2014}") && text.contains("Clock \u{2014}"),
-            "missing CPU power/clock placeholders: {text:?}"
+            !text.contains("Power") && !text.contains("Clock"),
+            "unresolvable CPU power/clock stats leaked: {text:?}"
         );
     }
 
@@ -566,38 +550,67 @@ mod tests {
     fn memory_panel_head_meters_stats() {
         let app = sample_app();
         let (text, _) = render_side(&app, 120, 9);
-        // Head "Memory — <capacity> <type>" (type unreported -> n/a) +
-        // "host RAM" sub.
+        // r13 dedup: no "Memory —" head label (the panel title says
+        // Memory) and no "host RAM" sub-line — the head carries the
+        // capacity info only.
         assert!(
-            text.contains("Memory \u{2014} 31.2 GiB n/a"),
-            "missing Memory head: {text:?}"
+            text.contains("31.2 GiB"),
+            "missing Memory capacity head: {text:?}"
         );
-        assert!(text.contains("host RAM"), "missing host-RAM sub: {text:?}");
+        assert!(
+            !text.contains("Memory \u{2014}") && !text.contains("host RAM"),
+            "Memory head dedup leaked: {text:?}"
+        );
         // Used meter.
         assert!(
             text.contains("Used \u{2014} 21.4 / 31.2GiB") && text.contains("69%"),
             "missing used meter: {text:?}"
         );
-        // Swap meter row present with placeholders while unreported.
+        // Swap meter row always present (r13 placeholder discipline):
+        // real numbers when a source resolves, em-dash placeholder
+        // when neither the engine nor the host fallback does.
+        assert!(text.contains("Swap"), "missing swap meter row: {text:?}");
         assert!(
-            text.contains("Swap \u{2014} n/a"),
-            "missing swap meter row: {text:?}"
+            !text.contains("n/a"),
+            "unresolvable segment leaked as n/a: {text:?}"
         );
-        // ram-experts stat rendered; engine RSS unreported -> n/a.
+        // ram-experts stat rendered; the engine reports no engine-RSS
+        // field, so that stat drops (r13 policy).
         assert!(
             text.contains("ram-experts 17.5 GiB"),
             "missing ram-experts stat: {text:?}"
         );
         assert!(
-            text.contains("engine RSS n/a"),
-            "missing engine-RSS placeholder: {text:?}"
+            !text.contains("engine RSS"),
+            "unresolvable engine-RSS stat leaked: {text:?}"
         );
+    }
+
+    /// r13: the swap meter renders engine-reported swap verbatim — the
+    /// engine field resolves ahead of the host /proc/meminfo fallback.
+    #[test]
+    fn swap_meter_engine_field_first() {
+        let mut app = App::new(vec![Instance::new("t", "http://x")]);
+        app.apply_metrics(
+            0,
+            &serde_json::json!({
+                "hardware": { "cpu": 5.0 },
+                "swap": { "used": gib(2.0), "total": gib(8.0) }
+            }),
+        );
+        let (text, _) = render_side(&app, 120, 9);
+        assert!(
+            text.contains("Swap \u{2014} 2.0 / 8.0GiB"),
+            "engine swap values missing: {text:?}"
+        );
+        assert!(text.contains("25%"), "swap percent missing: {text:?}");
     }
 
     #[test]
     fn placeholders_keep_rows_when_fields_unreported() {
-        // r8/r9/r11 discipline: minimal metrics still render every
-        // composition slot with placeholders.
+        // r13 discipline: minimal metrics still keep the composition
+        // — but unresolvable segments DROP (no `n/a` strings); only the
+        // structural head fallbacks and the swap placeholder row remain.
         let mut app = App::new(vec![Instance::new("t", "http://x")]);
         app.apply_metrics(
             0,
@@ -610,37 +623,23 @@ mod tests {
             text.contains("GPU 0"),
             "missing GPU head fallback: {text:?}"
         );
+        // No sub-line/meters/stats while nothing but the index reports.
         assert!(
-            text.contains("n/a \u{00b7} n/a \u{00b7} n/a"),
-            "missing sub-line placeholders: {text:?}"
-        );
-        assert!(
-            text.contains("GPU utilization") && text.contains("n/a"),
-            "util meter dropped: {text:?}"
-        );
-        assert!(
-            text.contains("VRAM \u{2014} n/a"),
-            "VRAM meter dropped: {text:?}"
-        );
-        assert!(
-            text.contains("Temp \u{2014}")
-                && text.contains("Power \u{2014}")
-                && text.contains("Core clock n/a")
-                && text.contains("Fan \u{2014}"),
-            "stats grid dropped: {text:?}"
+            !text.contains("n/a") && !text.contains("driver") && !text.contains("CUDA"),
+            "unresolvable GPU segments leaked: {text:?}"
         );
         let (side, _) = render_side(&app, 90, 9);
         assert!(
-            side.contains("CPU \u{2014} n/a") && side.contains("n/a"),
-            "CPU head degraded: {side:?}"
+            side.contains("CPU") && side.contains("Utilization"),
+            "CPU head/util degraded: {side:?}"
         );
+        // Swap row kept as the em-dash placeholder when neither the
+        // engine nor the host fallback resolves (here: no ram data at
+        // all, so the placeholder path is what remains).
+        assert!(side.contains("Swap"), "swap row dropped: {side:?}");
         assert!(
-            side.contains("Memory \u{2014} n/a n/a"),
-            "Memory head degraded: {side:?}"
-        );
-        assert!(
-            side.contains("Swap \u{2014} n/a"),
-            "swap row dropped: {side:?}"
+            !side.contains("n/a"),
+            "unresolvable side segments leaked as n/a: {side:?}"
         );
     }
 
@@ -692,13 +691,13 @@ mod tests {
         let app = sample_app();
         let (_, colors) = render_gpu(&app, 100, 14);
         // The stats row carries the kind colours (temp blue, power
-        // cyan, clock accent2, fan good-green).
+        // cyan, clock accent2 — r13: the fan segment drops while the
+        // engine reports no fan field).
         let stats_row = colors
             .iter()
             .find(|row| row.contains(&t.temp) && row.contains(&t.power))
             .expect("stats row with temp+power colours");
         assert!(stats_row.contains(&t.accent2), "clock stat not accent2");
-        assert!(stats_row.contains(&t.good), "fan stat not good");
         // Meter rows carry their kind colours.
         assert!(
             colors.iter().any(|row| row.contains(&t.mem)),
