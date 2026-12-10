@@ -319,3 +319,61 @@ via a new `cpu_temp` field — engine `cpu_temp` field first if the engine
 ever reports one, else the hwmon fallback; the stat drops gracefully when
 no sensor resolves (no `n/a`, per the r13 policy). `cpu_ccd` stays as
 per-CCD utilization data (no longer mislabeled as temperature).
+
+## r15 amendment — Header/chrome cleanup (2026-12-10 — owner live re-check, screenshot)
+
+Owner reviewed the header (title bar + stats row + hero strip) and requested
+cleanup. Scope: HEADER CHROME ONLY — title bar, stats row, the four hero
+tiles. Tab content, footer keymap, and the committed r13/r14 work are
+unchanged.
+
+### 1. Title bar — `[LIVE]` instead of the status dot
+The right corner currently ends with a coloured status dot. Replace the dot
+with bracketed state text `[LIVE]` (colour-coded by ConnState: Live =
+good/green, etc.), reusing the existing `conn_label` wording. The endpoint
+URL stays to its left: `http://127.0.0.1:8080 [LIVE]`. Reserve width for
+`[LIVE]` so it never clips (the dot reserved " <dot>"; now reserve the
+bracketed label).
+
+### 2. DECODE tile
+- Remove the `pinned` tag (the `Some("pinned")` tag arg -> `None`).
+- Make the tok/s value visually larger/more prominent: render the value in
+  bold + accent (good/primary) so it dominates the label/unit (TUI "larger"
+  = more visual weight, not literal font size). Label/unit stay dim.
+- The activity sub-line (`idle`/`generating`) must change colour by state:
+  generating/active = good/green (or accent), idle = dim. The sub is
+  currently a plain string; style it conditionally on `live_state`.
+
+### 3. PREFILL tile
+- Make the tok/s value visually larger/more prominent (same as DECODE:
+  bold + accent, label/unit dim).
+- Remove the `last: {model}` sub-line — the model name is not needed here
+  (sub -> empty/None; the tile keeps label + value + unit + sparkline).
+
+### 4. EXPERTS tile
+- Show the AMOUNT of experts, not just the VRAM percentage. The state already
+  carries `expert_resident` / `expert_total`. Render the value as the count
+  (e.g. `28/30`, unit `experts`); keep the VRAM % + PCIe/RAM split as the
+  sub-line. (Resolves the owner's "collides with Experts?" — Experts owns
+  the count + distribution.)
+
+### 5. GPU tile
+- Add VRAM info (the GPU tile currently shows only temp + power/util). The
+  state carries `gpus[0].mem_used` / `mem_total`. Surface VRAM (e.g. a
+  segment `13.6/16.3 GiB` in the sub). With Experts now owning the count,
+  the GPU tile owns the hardware VRAM — no collision.
+
+### 6. Stats row (right info bar)
+- Remove the `idle`/`generating` state prefix from the stats row — the
+  activity state now lives (colour-coded) on the DECODE tile, so repeating
+  it in the totals row is redundant. The row keeps the lifetime totals only
+  (`N req · N prompt · N cache · up …`), right-aligned, dim. The `[FROZEN]`
+  marker and transient status/detail priority still apply.
+
+### Acceptance
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, full
+  `cargo test` green; render tests updated for the new header (title
+  `[LIVE]`, DECODE no-pinned + coloured activity sub, PREFILL no-model sub,
+  EXPERTS count value, GPU VRAM, stats row without the state prefix); keep
+  width-smoke coverage.
+- Commit per logical change on `feature/tab-structure`; NO merge, NO push.
