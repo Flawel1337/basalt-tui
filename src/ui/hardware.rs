@@ -3,8 +3,8 @@
 //! the GPU MODEL NAME with a resolved-segments sub-line (driver · CUDA),
 //! labelled meter bars ("GPU utilization — 78%", "VRAM — 13.6 / 16.3
 //! GiB — 83%") and a stats grid (Temp / Power / Core clock / Fan); CPU
-//! and Memory panels side by side (head + sub, utilization meter,
-//! stats — Memory adds the swap meter and the ram-experts stat); the
+//! and Memory panels side by side (head + capacity segments, utilization
+//! meter, stats — Memory adds the swap meter and the ram-experts stat); the
 //! experts mosaic below is composed by the content band in `ui::mod`
 //! (see `experts_map`).
 //!
@@ -168,7 +168,8 @@ pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let width = crate::ui::inner(split[0]).width as usize;
     // CPU panel: head "CPU — <model>" (model segment drops while the
-    // engine reports none) + "<n> cores" sub (same), utilization meter
+    // engine reports none; the model name already carries the core
+    // count, so there is no separate cores sub-line), utilization meter
     // ONLY when the engine reports cpu util, and the Temp stat when
     // cpu_ccd resolves. r13: the engine reports no CPU power/clock
     // fields, so those stats never render (the old 3°C temp was a
@@ -182,12 +183,6 @@ pub fn render_side_panels(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         head,
         Style::new().fg(t.fg).add_modifier(Modifier::BOLD),
     )));
-    if let Some(c) = inst.cores {
-        lines.push(Line::from(Span::styled(
-            format!("{c} cores"),
-            Style::new().fg(t.dim),
-        )));
-    }
     if let Some(u) = inst.cpu_util {
         lines.extend(meter_lines(
             "Utilization".to_string(),
@@ -523,12 +518,16 @@ mod tests {
     fn cpu_panel_head_meter_stats() {
         let app = sample_app();
         let (text, _) = render_side(&app, 120, 9);
-        // Head "CPU — <model>" + "<n> cores" sub.
+        // Head "CPU — <model>"; the model name carries the core count,
+        // so no separate "<n> cores" sub-line renders.
         assert!(
             text.contains("CPU \u{2014} AMD Ryzen 9 5900X 12-Core Processor"),
             "missing CPU head: {text:?}"
         );
-        assert!(text.contains("12 cores"), "missing cores sub: {text:?}");
+        assert!(
+            !text.contains(" cores"),
+            "redundant cores sub-line leaked: {text:?}"
+        );
         // Utilization meter (hardware.cpu resolves).
         assert!(
             text.contains("Utilization") && text.contains("24%"),
