@@ -180,28 +180,40 @@ fn render_tab_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     );
 }
 
+/// Connection-state label wording shared by the title bar and the
+/// compact fallback (`[LIVE]`-style brackets are added by the caller).
+fn conn_label(conn: ConnState) -> &'static str {
+    match conn {
+        ConnState::Live => "LIVE",
+        ConnState::Offline => "OFFLINE",
+        ConnState::Unauthorized => "UNAUTH",
+        ConnState::Unknown => "...",
+    }
+}
+
 /// Title bar (mockup `.titlebar`): brand left — `● basalt-tui` in
 /// accent bold plus a dim `· <instance>` suffix — and the endpoint with
-/// its connection-status dot right, on the darker `bar` band. Identity
-/// only; server stats live on the dedicated stats row below. The
-/// connection state rides the status dot's colour (mockup `.dot`);
-/// multi-instance setups append `· <name> <dot>` pairs to the right
-/// meta, which tail-truncate first on narrow rows.
+/// its bracketed connection state right, on the darker `bar` band.
+/// Identity only; server stats live on the dedicated stats row below.
+/// The connection state rides the `[LIVE]`-style label's colour
+/// (r15: bracketed state text replaces the status dot); multi-instance
+/// setups append `· <name> <dot>` pairs to the right meta, which
+/// tail-truncate first on narrow rows.
 fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
-    let (dot, dot_color) = match inst.conn {
-        ConnState::Live => ("\u{25cf}", t.good),
-        ConnState::Offline => ("\u{25cb}", t.bad),
-        ConnState::Unauthorized => ("\u{25cb}", t.warn),
-        ConnState::Unknown => ("\u{25cb}", t.dim),
+    let state_color = match inst.conn {
+        ConnState::Live => t.good,
+        ConnState::Offline => t.bad,
+        ConnState::Unauthorized => t.warn,
+        ConnState::Unknown => t.dim,
     };
     // Left: accent brand + dim instance suffix (mockup `.brand` + `.mut`).
     let brand = "\u{25cf} basalt-tui";
     let suffix = format!(" \u{00b7} {}", inst.name);
     let left_w = brand.chars().count() + suffix.chars().count();
-    // Right: endpoint + status dot (mockup `.meta` + `.dot`); the other
-    // instances' name+dot pairs append after the endpoint and drop
-    // first (tail-truncated) when the row is narrow.
+    // Right: endpoint + bracketed state (mockup `.meta` + r15 `[LIVE]`);
+    // the other instances' name+dot pairs append after the endpoint and
+    // drop first (tail-truncated) when the row is narrow.
     let mut meta = inst.url.to_string();
     if app.instances.len() > 1 {
         for (i, other) in app.instances.iter().enumerate() {
@@ -217,11 +229,13 @@ fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         }
     }
     let width = area.width as usize;
-    // Reserve " <dot>" after the meta so the status dot never clips.
-    let meta_avail = width.saturating_sub(left_w + 3);
+    // Reserve " [<state>]" after the meta so the bracketed state label
+    // never clips (space + brackets + label).
+    let state_w = conn_label(inst.conn).chars().count() + 3;
+    let meta_avail = width.saturating_sub(left_w + state_w);
     let meta: String = meta.chars().take(meta_avail).collect();
     let gap = width
-        .saturating_sub(left_w + meta.chars().count() + 2)
+        .saturating_sub(left_w + meta.chars().count() + state_w)
         .max(1);
     let spans = vec![
         Span::styled(
@@ -232,8 +246,8 @@ fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         Span::styled(" ".repeat(gap), Style::new()),
         Span::styled(meta, Style::new().fg(t.dim)),
         Span::styled(
-            format!(" {dot}"),
-            Style::new().fg(dot_color).add_modifier(Modifier::BOLD),
+            format!(" [{}]", conn_label(inst.conn)),
+            Style::new().fg(state_color).add_modifier(Modifier::BOLD),
         ),
     ];
     f.render_widget(
@@ -243,11 +257,12 @@ fn title_bar(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 }
 
 /// Server-stats row: dim, right-aligned, directly beneath the title row.
-/// Lifetime totals render as segments (`state · N req · … prompt ·
+/// Lifetime totals render as segments (`N req · … prompt ·
 /// … cache · up …`); when the row is too narrow the oldest (leftmost)
 /// segments drop first — graceful truncation, never a hard clip. A
 /// transient status or instance detail wins when present; the frozen
-/// marker prefixes whatever the row carries.
+/// marker prefixes whatever the row carries. (r15: the idle/generating
+/// state prefix is gone — activity lives on the DECODE hero tile.)
 fn stats_row(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
     let width = area.width as usize;
@@ -276,8 +291,9 @@ fn stats_row(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        // r15: lifetime totals only — the idle/generating state prefix
+        // moved to the DECODE hero tile (colour-coded activity sub).
         let segments = [
-            inst.live_state.as_deref().unwrap_or("\u{2014}").to_string(),
             format!("{} req", crate::format::count(tot.requests as i64)),
             format!("{} prompt", crate::format::tok_s(Some(tot.prompt as f64))),
             format!("{} cache", crate::format::tok_s(Some(tot.written as f64))),
@@ -429,12 +445,7 @@ fn help(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 /// Compact fallback (<80 cols): dense single column, no panels.
 fn compact(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     let inst = app.active_instance();
-    let badge = match inst.conn {
-        ConnState::Live => "LIVE",
-        ConnState::Offline => "OFFLINE",
-        ConnState::Unauthorized => "UNAUTH",
-        ConnState::Unknown => "...",
-    };
+    let badge = conn_label(inst.conn);
     let mut lines: Vec<Line> = vec![
         Line::from(vec![
             Span::styled(
