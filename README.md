@@ -1,21 +1,22 @@
 # basalt-tui
 
 Terminal dashboard for [Basalt](https://github.com/jesdga95/basalt) inference servers —
-watch decode/prefill throughput, slot context fill, expert routing, hardware load and
-recent requests from a single terminal.
+a pinned hero strip (decode/prefill throughput, expert VRAM, GPU load) sits above four
+tabs: Requests, Slots, Hardware and Logs, all from a single terminal.
 
-![basalt-tui — idle overview](docs/screenshots/overview-idle.png)
+![Requests tab](docs/screenshots/requests.png)
+![Slots tab](docs/screenshots/slots.png)
+![Hardware tab](docs/screenshots/hardware.png)
+![Logs tab](docs/screenshots/logs.png)
 
-![basalt-tui — generating overview](docs/screenshots/overview-generating.png)
-
-*Idle and generating states — decode/prefill throughput, slot context fill, expert-routing heatmap, hardware load and recent requests at a glance.*
+*Four tabs under the pinned hero — Requests (recent calls), Slots (per-slot KV context + draft stats), Hardware (GPU/CPU/memory + expert routing), Logs (live engine stream). Switch with `1`–`4`.*
 
 ## Features
 
 - **Multi-instance** — monitor several Basalt servers, switch with `Tab`
 - **Live metrics** — decode/prefill tok/s with sparklines, VRAM/PCIe/RAM splits, GPU temp/power/util
 - **Experts map** — per-expert routing heatmap (VRAM / peer / RAM / SSD tiers) with hot-expert markers
-- **Views** — overview, recent requests (filterable with `/`), per-slot context + draft stats, hardware, live logs (`l`)
+- **Four tabs** — Requests (recent, filterable with `/`), Slots (per-slot context + draft stats), Hardware (GPU/CPU/memory + expert routing), Logs (live stream, `w` for warnings-only)
 - **Light actions** — unload/load model (`u`), evict conversation cache (`x`), open the instance URL in a browser (`b`)
 - **Themes** — cycle palettes with `t` (dark strata-green default plus alternates)
 
@@ -64,15 +65,16 @@ API keys are never printed. CLI overrides:
 
 | Key | Action |
 | --- | --- |
+| `1`–`4` | switch tabs (Requests / Slots / Hardware / Logs) |
 | `Tab` / `S-Tab` | switch instance |
+| `↑` `↓` · `PgUp` `PgDn` · `Home` `End` | scroll the active tab (requests, logs) |
 | `u` | unload or load model |
 | `x` | evict conversation cache |
 | `b` | open instance URL in browser |
 | `Space` | freeze rendering (keeps collecting) |
 | `r` | force refresh |
 | `t` | cycle theme |
-| `l` | toggle the logs panel |
-| `w` | logs: warnings-only (while panel open) |
-| `/` | filter requests by text |
+| `/` | filter by text (active tab) |
+| `w` | logs: warnings-only (on the Logs tab) |
 | `?` | toggle help |
 | `q` / `Ctrl+C` | quit |
