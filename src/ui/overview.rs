@@ -1,8 +1,8 @@
 //! Pinned hero strip: the always-on overview. Four tiles — DECODE /
-//! PREFILL tok/s, EXPERTS % VRAM, GPU temperature — each composed per
-//! the mockup: dim uppercase label, prominent value + dim unit, dim
-//! sub-line, coloured sparkline. Four rows per tile, no panel borders:
-//! the strip never changes across tabs and never scrolls away.
+//! PREFILL tok/s (accent values), EXPERTS count, GPU temperature — each
+//! composed per the mockup: dim uppercase label, prominent value + dim
+//! unit, sub-line, coloured sparkline. Four rows per tile, no panel
+//! borders: the strip never changes across tabs and never scrolls away.
 
 use ratatui::{
     Frame,
@@ -40,8 +40,30 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
     } else {
         Style::new().fg(t.dim)
     };
+    // r15: DECODE/PREFILL tok/s values ride the accent colour so they
+    // dominate the dim label/unit (hero_tile adds the bold itself).
+    let val_accent = if on {
+        Style::new().fg(t.good)
+    } else {
+        Style::new().fg(t.dim)
+    };
 
-    // DECODE — tok/s value + activity sub-line + sparkline; "pinned" tag.
+    // DECODE — tok/s value + activity sub-line + sparkline (r15: no
+    // pinned tag; the activity sub-line is colour-coded by state).
+    let decode_sub = inst.live_state.as_deref().unwrap_or("\u{2014}").to_string();
+    let decode_active = inst
+        .live_state
+        .as_deref()
+        .map(|s| {
+            let s = s.to_lowercase();
+            s.contains("generat") || s.contains("run") || s.contains("active") || s.contains("busy")
+        })
+        .unwrap_or(false);
+    let decode_sub_style = if decode_active {
+        Style::new().fg(t.good)
+    } else {
+        Style::new().fg(t.dim)
+    };
     hero_tile(
         f,
         cols[0],
@@ -49,15 +71,16 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         "DECODE",
         &format::tok_s(inst.decode_tps),
         "tok/s",
-        inst.live_state.as_deref().unwrap_or("\u{2014}").to_string(),
+        (decode_sub, decode_sub_style),
         Some(widgets::sparkline_line(
             &app.rings.decode.values(),
             Style::new().fg(t.spark),
         )),
-        Some("pinned"),
-        &val,
+        None,
+        &val_accent,
     );
-    // PREFILL — tok/s value + last-model sub-line + sparkline.
+    // PREFILL — tok/s value + sparkline (r15: accent value; the
+    // `last: {model}` sub-line is gone — model name not needed here).
     hero_tile(
         f,
         cols[2],
@@ -65,40 +88,45 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         "PREFILL",
         &format::tok_s(inst.prefill_tps),
         "tok/s",
-        format!("last: {}", inst.model.as_deref().unwrap_or("\u{2014}")),
+        (String::new(), Style::new()),
         Some(widgets::sparkline_line(
             &app.rings.prefill.values(),
             Style::new().fg(t.spark),
         )),
         None,
-        &val,
+        &val_accent,
     );
-    // EXPERTS — % VRAM value + PCIe/RAM split sub-line + ember
-    // sparkline (mockup `.spark.ember`).
-    let (experts_value, experts_sub) = match &inst.experts {
-        Some(e) => {
-            let mut split = Vec::new();
-            if let Some(x) = e.pcie {
-                split.push(format!("PCIe {}", format::pct(x)));
-            }
-            if let Some(x) = e.ram {
-                split.push(format!("RAM {}", format::pct(x)));
-            }
-            if split.is_empty() {
-                split.push("split pending...".to_string());
-            }
-            (format::pct(e.vram.unwrap_or(0.0)), split.join("  "))
-        }
-        None => ("pending...".to_string(), "awaiting data".to_string()),
+    // EXPERTS — expert COUNT value (r15: `resident/total`, e.g.
+    // `28/30`) + VRAM % / PCIe / RAM split sub-line + ember sparkline
+    // (mockup `.spark.ember`).
+    let experts_value = match (inst.expert_resident, inst.expert_total) {
+        (Some(r), Some(t)) => format!("{r}/{t}"),
+        _ => "pending...".to_string(),
     };
+    let mut experts_split = Vec::new();
+    if let Some(e) = &inst.experts {
+        if let Some(x) = e.vram {
+            experts_split.push(format!("VRAM {}", format::pct(x)));
+        }
+        if let Some(x) = e.pcie {
+            experts_split.push(format!("PCIe {}", format::pct(x)));
+        }
+        if let Some(x) = e.ram {
+            experts_split.push(format!("RAM {}", format::pct(x)));
+        }
+    }
+    if experts_split.is_empty() {
+        experts_split.push("awaiting data".to_string());
+    }
+    let experts_sub = experts_split.join("  ");
     hero_tile(
         f,
         cols[4],
         t,
         "EXPERTS",
         &experts_value,
-        "VRAM",
-        experts_sub,
+        "experts",
+        (experts_sub, Style::new().fg(t.dim)),
         Some(widgets::sparkline_line(
             &app.rings.vram_util.values(),
             Style::new().fg(t.ember),
@@ -106,9 +134,11 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         None,
         &val,
     );
-    // GPU — temperature value + power/util sub-line + util sparkline in
-    // the temp colour (mockup's inline `--temp` spark); the throttle
-    // note replaces the sub-line when a throttle is active.
+    // GPU — temperature value + VRAM / power / util sub-line + util
+    // sparkline in the temp colour (mockup's inline `--temp` spark);
+    // r15: the tile owns the hardware VRAM segment (Experts owns the
+    // count); the throttle note replaces the sub-line when a throttle
+    // is active.
     let (gpu_value, gpu_sub) = match inst.gpus.first() {
         None => ("pending...".to_string(), "awaiting data".to_string()),
         Some(g) => {
@@ -120,7 +150,8 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
                 format::temp(g.temp),
                 if g.throttle.is_empty() {
                     format!(
-                        "{} \u{00b7} {} util",
+                        "{} \u{00b7} {} \u{00b7} {}",
+                        format::mem(g.mem_used, g.mem_total),
                         format::power(g.power, g.power_limit),
                         util
                     )
@@ -137,7 +168,7 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
         "GPU",
         &gpu_value,
         "",
-        gpu_sub,
+        (gpu_sub, Style::new().fg(t.dim)),
         Some(widgets::sparkline_line(
             &app.rings.gpu_util.values(),
             Style::new().fg(t.temp),
@@ -159,10 +190,10 @@ pub fn render_hero(app: &App, area: Rect, f: &mut Frame, t: &Theme) {
 }
 
 /// One hero tile in four rows — the mockup composition: dim uppercase
-/// label (with an optional right-aligned tag, e.g. "pinned"), prominent
-/// value + dim unit, dim sub-line, coloured sparkline. No panel
-/// borders — the pinned strip stays compact so the content band keeps
-/// the remaining height.
+/// label (with an optional right-aligned tag), prominent value + dim
+/// unit, sub-line (own style), coloured sparkline. No panel borders —
+/// the pinned strip stays compact so the content band keeps the
+/// remaining height.
 #[allow(clippy::too_many_arguments)]
 fn hero_tile(
     f: &mut Frame,
@@ -171,7 +202,7 @@ fn hero_tile(
     label: &'static str,
     value: &str,
     unit: &str,
-    sub: String,
+    sub: (String, Style),
     spark: Option<Line<'static>>,
     tag: Option<&str>,
     val: &Style,
@@ -199,13 +230,11 @@ fn hero_tile(
         row2.push(Span::styled(format!(" {unit}"), Style::new().fg(t.dim)));
     }
     let mut lines = vec![Line::from(row1), Line::from(row2)];
-    // Row 3: dim sub-line (dropped when there is no data to show).
-    if !sub.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!(" {sub}"),
-            Style::new().fg(t.dim),
-        )));
-    }
+    // Row 3: sub-line in its own style — always emitted (an empty sub
+    // keeps the four-row composition so the sparkline stays aligned
+    // across tiles).
+    let (sub, sub_style) = sub;
+    lines.push(Line::from(Span::styled(format!(" {sub}"), sub_style)));
     // Row 4: sparkline (dropped when the ring has no samples yet).
     if let Some(spark) = spark {
         lines.push(spark);
