@@ -303,3 +303,19 @@ Owner feedback (screenshot + notes):
   only if its source resolves.
 - **Experts legend:** the dot markers are too small — use bigger legend
   glyphs (e.g. ● / ◉), keeping the state hues.
+
+## r14 amendment — CPU temp source (2026-12-10 — owner live re-check)
+
+Owner: "CPU temp is still at 1-3 °C, not fixed. Visually inspecting I
+have the feeling the temp shows also the utilization instead." Confirmed:
+`/metrics` reports `hardware.cpu_ccd` as per-CCD UTILIZATION (e.g.
+[59.6, 55.2]) and has NO CPU temperature field; the r13 code took
+`cpu_ccd.max()` as the Temp stat, so an idle CPU showed 1-3% utilization
+as "°C".
+
+Fix: CPU package temperature now resolves from the host hwmon
+(`/sys/class/hwmon`, preferring k10temp / coretemp, millidegrees -> °C)
+via a new `cpu_temp` field — engine `cpu_temp` field first if the engine
+ever reports one, else the hwmon fallback; the stat drops gracefully when
+no sensor resolves (no `n/a`, per the r13 policy). `cpu_ccd` stays as
+per-CCD utilization data (no longer mislabeled as temperature).
