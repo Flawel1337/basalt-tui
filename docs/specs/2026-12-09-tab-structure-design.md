@@ -273,3 +273,33 @@ mockup.
 **Rules:** keep the existing filter/warnings-only behavior + severity
 colors; the stream flexes and fills the band (newest last); chrome and the
 approved Requests/Slots/Hardware work stay untouched.
+
+## r13 amendment — logs scroll + hardware data fixes (2026-12-10 — owner live re-check)
+
+Owner feedback (screenshot + notes):
+
+**Logs:** show a scroll indicator and enable scrolling.
+- Mirror the requests-tab scroll pattern (r6): scroll offset in App state,
+  Up/Down (1 line), PageUp/PageDown (10 lines), Home/End (jump), clamped;
+  position indicator in the panel title (e.g. `LOGS — 1–40 of 148 · ↑/↓
+  scroll`); scroll keys documented in the help overlay + logs footer.
+
+**Hardware** (live /metrics field scan verified the data facts below):
+- **Bars:** the meter bars are too small and overflow the panel borders —
+  use the same bar style as the Slots tab (`widgets::bar_str` bracketed
+  fluid bar), sized to the inner width (no overflow past borders).
+- **Memory:** remove the duplicated "Memory —" head label (panel title
+  already says Memory) and the "host RAM" sub-line; keep the capacity info.
+- **Swap:** top-level `swap` in /metrics is currently null, so swap shows
+  n/a — make it resolve: engine field first, fall back to host
+  /proc/meminfo (SwapTotal/SwapFree) so the swap meter + value show real
+  numbers.
+- **GPU:** no GPU arch field exists in /metrics — remove the unresolvable
+  "n/a" arch segment (sub-line = resolved segments only, e.g. "driver … ·
+  CUDA …"). General policy: unresolvable → remove, don't show "n/a".
+- **CPU:** no cpu temp/power/clock fields exist in /metrics (temp 3°C is
+  currently wrong) — remove those unresolvable stats; keep the head
+  (name + cores resolve from hardware_static) and the utilization meter
+  only if its source resolves.
+- **Experts legend:** the dot markers are too small — use bigger legend
+  glyphs (e.g. ● / ◉), keeping the state hues.
